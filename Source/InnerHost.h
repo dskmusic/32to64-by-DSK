@@ -99,6 +99,9 @@ private:
     std::array<uint32_t, kMaxParams> lastParamSerial {};
     std::array<juce::uint32, kMaxParams> lastChangeMs {};
     std::array<bool, kMaxParams> gestureOpen {};
+    std::array<uint32_t, kMaxParams> snapSerial {}; // copia rápida del canal compartido (poll): chanLock se retiene microsegundos
+    std::array<float, kMaxParams> snapValue {};
+    std::vector<char> namesSnap;
     uint32_t lastEditorSerial = 0, lastNamesSerial = 0;
     int lastLatency = 0;
 

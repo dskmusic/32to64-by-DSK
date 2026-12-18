@@ -347,37 +347,48 @@ void InnerHost::poll()
     std::vector<Change> changes;
     int newLatency = -1, ew = -1, eh = -1;
     bool namesChanged = false, exited = false;
+    int n = 0;
     {
+        // chanLock lo usa también el hilo de audio (try-lock): aquí solo se COPIA lo imprescindible y se suelta enseguida.
+        // Antes se recorrían 512 parámetros y textos con el cerrojo cogido, y un bloque de audio coincidente salía en silencio (chasquido).
         const juce::SpinLock::ScopedTryLockType sl (chanLock);
         if (! sl.isLocked() || chan == nullptr) return;
         auto* sh = chan->sh;
         if (hProc != nullptr && WaitForSingleObject (hProc, 0) == WAIT_OBJECT_0) exited = true;
         else
         {
-            const auto now = juce::Time::getMillisecondCounter();
-            const int n = numParams.load();
-            for (int i = 0; i < n; ++i)
-            {
-                const auto s = sh->paramSerial[i].load();
-                if (s != lastParamSerial[(size_t) i])
-                {
-                    lastParamSerial[(size_t) i] = s;
-                    const float v = sh->paramValue[i].load();
-                    values[(size_t) i] = v;
-                    changes.push_back ({ i, v, ! gestureOpen[(size_t) i] });
-                    gestureOpen[(size_t) i] = true;
-                    lastChangeMs[(size_t) i] = now;
-                }
-            }
+            n = numParams.load();
+            for (int i = 0; i < n; ++i) { snapSerial[(size_t) i] = sh->paramSerial[i].load(); snapValue[(size_t) i] = sh->paramValue[i].load(); }
             if (const auto l = sh->latency.load(); l != lastLatency) { lastLatency = l; newLatency = l; }
             if (const auto e = sh->editorSerial.load(); e != lastEditorSerial) { lastEditorSerial = e; ew = sh->editorW; eh = sh->editorH; }
             if (const auto ns = sh->namesSerial.load(); ns != lastNamesSerial)
             {
                 lastNamesSerial = ns;
                 namesChanged = true;
-                const juce::ScopedLock il (infoLock);
-                for (int i = 0; i < n; ++i) paramNames[(size_t) i] = juce::String::fromUTF8 (sh->paramName[i], kNameLen - 1);
+                namesSnap.assign (&sh->paramName[0][0], &sh->paramName[0][0] + (size_t) kMaxParams * kNameLen);
             }
+        }
+    }
+    if (! exited)
+    {
+        const auto now0 = juce::Time::getMillisecondCounter();
+        for (int i = 0; i < n; ++i)
+        {
+            const auto s = snapSerial[(size_t) i];
+            if (s != lastParamSerial[(size_t) i])
+            {
+                lastParamSerial[(size_t) i] = s;
+                const float v = snapValue[(size_t) i];
+                values[(size_t) i] = v;
+                changes.push_back ({ i, v, ! gestureOpen[(size_t) i] });
+                gestureOpen[(size_t) i] = true;
+                lastChangeMs[(size_t) i] = now0;
+            }
+        }
+        if (namesChanged)
+        {
+            const juce::ScopedLock il (infoLock);
+            for (int i = 0; i < n; ++i) paramNames[(size_t) i] = juce::String::fromUTF8 (&namesSnap[(size_t) i * kNameLen], kNameLen - 1);
         }
     }
     if (exited) { handleDeath (1); return; }
@@ -463,6 +474,7 @@ void InnerHost::process (juce::AudioBuffer<float>& io, juce::MidiBuffer& midi, j
 {
     const int n = io.getNumSamples();
     const juce::SpinLock::ScopedTryLockType sl (chanLock);
+    for (int k = 0; k < 200 && ! sl.isLocked(); ++k) { YieldProcessor(); sl.retryLock(); } // el hilo de mensajes retiene el cerrojo microsegundos: reintento breve antes de callar el bloque
 
     if (! sl.isLocked() || state.load() != Running || chan == nullptr || n > kMaxBlock) // ponytail: bloques >8192 => silencio
     {
