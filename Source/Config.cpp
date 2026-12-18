@@ -32,9 +32,9 @@ juce::Array<juce::File> unzipPlugins (const juce::File& zip, const juce::File& d
     }
     if (! safeNames) { error = tr ("El ZIP está vacío o tiene rutas no válidas."); return found; }
 
-    dest.deleteRecursively();
+    dest.deleteRecursively(); // si falla (plugin de una apertura anterior en uso) se sobrescribe lo que se pueda
     dest.createDirectory();
-    if (! z.uncompressTo (dest, true).wasOk()) { error = tr ("No se pudo descomprimir el ZIP."); return found; }
+    const bool unzipped = z.uncompressTo (dest, true).wasOk();
 
     for (auto& c : dest.findChildFiles (juce::File::findFilesAndDirectories, true, "*.vst3;*.dll"))
     {
@@ -43,7 +43,7 @@ juce::Array<juce::File> unzipPlugins (const juce::File& zip, const juce::File& d
             if (p.hasFileExtension ("vst3")) { insideBundle = true; break; }
         if (! insideBundle) found.add (c);
     }
-    if (found.isEmpty()) error = tr ("No se encontró ningún plugin VST dentro del ZIP.");
+    if (found.isEmpty()) error = tr (unzipped ? "No se encontró ningún plugin VST dentro del ZIP." : "No se pudo descomprimir el ZIP.");
     return found;
 }
 
@@ -225,6 +225,7 @@ void Config::load()
         recMp3 = xml->getBoolAttribute ("recmp3", false);
         mp3Kbps = xml->getIntAttribute ("kbps", 192);
         lang = xml->getStringAttribute ("lang", "auto");
+        rememberLast = xml->getBoolAttribute ("remember", true);
         folders.clear(); excluded.clear();
         if (auto* f = xml->getChildByName ("Folders")) for (auto* e : f->getChildIterator()) folders.add (e->getStringAttribute ("path"));
         if (auto* x = xml->getChildByName ("Excluded")) for (auto* e : x->getChildIterator()) excluded.add (e->getStringAttribute ("path"));
@@ -260,6 +261,7 @@ void Config::save() const
     s.setAttribute ("recmp3", recMp3);
     s.setAttribute ("kbps", mp3Kbps);
     s.setAttribute ("lang", lang);
+    s.setAttribute ("remember", rememberLast);
     auto* f = s.createNewChildElement ("Folders");
     for (auto& d : folders) f->createNewChildElement ("F")->setAttribute ("path", d);
     auto* x = s.createNewChildElement ("Excluded");

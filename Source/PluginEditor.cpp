@@ -743,6 +743,8 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
                 m.addSubMenu (U ("Idioma") + " / Language", lm);
             }
             m.addItem (22, U ("Instrumento en ventana separada"), proc.host.isLoaded(), detached != nullptr);
+            if (juce::JUCEApplicationBase::isStandaloneApp())
+                m.addItem (23, U ("Recordar el último instrumento al abrir"), true, cfg.rememberLast);
             break;
         default:
             m.addItem (30, U ("Ayuda y acerca de 32to64…"));
@@ -767,6 +769,7 @@ void S2TEditor::menuItemSelected (int id, int)
         case 20: cfg.showSidebar = ! cfg.showSidebar; cfg.save(); cfg.sendChangeMessage(); break;
         case 21: cfg.dark = ! cfg.dark; cfg.save(); cfg.sendChangeMessage(); break;
         case 22: toggleDetach(); break;
+        case 23: cfg.rememberLast = ! cfg.rememberLast; cfg.save(); break;
         case 60: case 61: case 62:
             cfg.lang = id == 60 ? "auto" : id == 61 ? "es" : "en";
             cfg.save(); cfg.sendChangeMessage(); break;
@@ -866,6 +869,14 @@ void S2TEditor::chooseFile (bool folder)
         if (safe != nullptr && f != juce::File()) safe->openFile (f);
     });
 }
+
+static bool openInEditor (juce::Component* c, const juce::File& f) // busca el editor dentro de la ventana standalone
+{
+    if (auto* e = dynamic_cast<S2TEditor*> (c)) { e->openFile (f); return true; }
+    for (auto* k : c->getChildren()) if (openInEditor (k, f)) return true;
+    return false;
+}
+void s2tOpenInEditor (void* root, const char* utf8Path) { openInEditor (static_cast<juce::Component*> (root), juce::File (juce::CharPointer_UTF8 (utf8Path))); }
 
 void S2TEditor::openFile (const juce::File& f)
 {

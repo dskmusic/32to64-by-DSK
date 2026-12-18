@@ -16,6 +16,7 @@ class S2TEditor : public juce::AudioProcessorEditor,
                   private juce::Timer
 {
 public:
+    void openFile (const juce::File&);
     explicit S2TEditor (S2TProcessor&);
     ~S2TEditor() override;
 
@@ -50,7 +51,6 @@ private:
     void attachView();
     void fitWindow();
     void chooseFile (bool folder);
-    void openFile (const juce::File&);
     void openZip (const juce::File&);
     void toggleRecording();
     void askUnload();

@@ -10,6 +10,8 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <BinaryData.h>
+#include "Config.h"
+void s2tOpenInEditor (void* rootComponent, const char* utf8Path); // PluginEditor.cpp
 
 namespace juce
 {
@@ -32,6 +34,8 @@ public:
 
     void initialise (const String&) override
     {
+        if (! s2t::Config::get().rememberLast)
+            appProperties.getUserSettings()->removeValue ("filterState"); // arrancar sin instrumento
         auto holder = std::make_unique<StandalonePluginHolder> (appProperties.getUserSettings(), false, String {}, nullptr,
                                                                 Array<StandalonePluginHolder::PluginInOuts>(),
                                                                 true /* autoOpenMidiDevices */);
@@ -42,6 +46,18 @@ public:
         mainWindow->setTitleBarButtonsRequired (DocumentWindow::allButtons, false); // minimizar, maximizar, cerrar
         mainWindow->setVisible (true);
         if (auto* peer = mainWindow->getPeer()) peer->setIcon (icon);
+
+        // Un .vst3 / .dll / .zip pasado por línea de comandos (arrastrado sobre el exe, "Abrir con…") se carga al arrancar.
+        for (auto& a : getCommandLineParameterArray())
+        {
+            const File f (a.unquoted());
+            if (! f.exists() || ! (f.hasFileExtension ("vst3;dll;zip"))) continue;
+            MessageManager::callAsync ([this, f]
+            {
+                if (mainWindow != nullptr) s2tOpenInEditor (static_cast<Component*> (mainWindow.get()), f.getFullPathName().toRawUTF8());
+            });
+            break;
+        }
     }
 
     void shutdown() override

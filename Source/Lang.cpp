@@ -141,6 +141,7 @@ static const std::unordered_map<std::string, const char*>& table()
         { "Ayuda", "Help" },
         { " muestras", " samples" },
         { "Idioma", "Language" },
+        { "Recordar el último instrumento al abrir", "Remember the last instrument on startup" },
         { "Automático", "Automatic" },
         { "Tipo de archivo no admitido (usa .vst3 o .dll).", "Unsupported file type (use .vst3 or .dll)." },
         { "El plugin no tiene editor.", "The plugin has no editor." },

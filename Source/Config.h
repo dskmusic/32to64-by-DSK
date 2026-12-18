@@ -6,7 +6,7 @@
 namespace s2t
 {
 constexpr const char* kAppName = "32to64 by DSK";
-constexpr const char* kVersion = "1.0.0";
+constexpr const char* kVersion = "1.0.1";
 constexpr const char* kCompany = "DSK Music";
 
 inline juce::Colour accent() { return juce::Colour (0xff7c6cf0); } // violeta DSK
@@ -34,6 +34,7 @@ public:
     bool dark = true, showSidebar = true, showKeyboard = true;
     bool recMp3 = false;   // formato de grabación: false = WAV 24 bits, true = MP3
     int mp3Kbps = 192;
+    bool rememberLast = true;     // standalone: volver a cargar el último instrumento al abrir
     juce::String lang = "auto";   // "auto" (idioma del sistema), "es" o "en"
     bool english() const { return lang == "en" || (lang != "es" && ! juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("es")); }
 
