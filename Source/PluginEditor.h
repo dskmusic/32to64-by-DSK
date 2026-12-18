@@ -31,6 +31,7 @@ public:
     void showNotice (const juce::String& text); // mensaje temporal en la franja de estado
 
 private:
+    juce::TooltipWindow tooltipWindow { this, 700 }; // sin esto no se mostrarían los tooltips
     static constexpr int menuH = 24, transportH = 36, stripH = 28, sideW = 250, minW = 820, minH = 520;
 
     // MenuBarModel
@@ -50,6 +51,7 @@ private:
     void fitWindow();
     void chooseFile (bool folder);
     void openFile (const juce::File&);
+    void openZip (const juce::File&);
     void toggleRecording();
     void askUnload();
     void toggleDetach();

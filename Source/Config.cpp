@@ -20,6 +20,61 @@ void S2TLookAndFeel::setDark (bool dark)
     setColourScheme (cs);
 }
 
+juce::Array<juce::File> unzipPlugins (const juce::File& zip, const juce::File& dest, juce::String& error)
+{
+    juce::Array<juce::File> found;
+    juce::ZipFile z (zip);
+    bool safeNames = z.getNumEntries() > 0;
+    for (int i = 0; i < z.getNumEntries(); ++i)
+    {
+        const auto n = z.getEntry (i)->filename;
+        if (n.contains ("..") || n.startsWithChar ('/') || n.startsWithChar ('\\') || n.contains (":")) safeNames = false; // zip-slip
+    }
+    if (! safeNames) { error = tr ("El ZIP está vacío o tiene rutas no válidas."); return found; }
+
+    dest.deleteRecursively();
+    dest.createDirectory();
+    if (! z.uncompressTo (dest, true).wasOk()) { error = tr ("No se pudo descomprimir el ZIP."); return found; }
+
+    for (auto& c : dest.findChildFiles (juce::File::findFilesAndDirectories, true, "*.vst3;*.dll"))
+    {
+        bool insideBundle = false; // dlls internos de un .vst3: no son plugins aparte
+        for (auto p = c.getParentDirectory(); p != dest && p != p.getParentDirectory(); p = p.getParentDirectory())
+            if (p.hasFileExtension ("vst3")) { insideBundle = true; break; }
+        if (! insideBundle) found.add (c);
+    }
+    if (found.isEmpty()) error = tr ("No se encontró ningún plugin VST dentro del ZIP.");
+    return found;
+}
+
+static juce::TextLayout tipLayout (const juce::String& text)
+{
+    juce::AttributedString s;
+    s.setJustification (juce::Justification::topLeft);
+    s.append (text, juce::FontOptions (11.0f), juce::Colour (0xffb4b4c0));
+    juce::TextLayout l;
+    l.createLayoutWithBalancedLineLengths (s, 420.0f);
+    return l;
+}
+
+juce::Rectangle<int> S2TLookAndFeel::getTooltipBounds (const juce::String& text, juce::Point<int> screenPos, juce::Rectangle<int> parentArea)
+{
+    const auto l = tipLayout (text);
+    const int w = (int) std::ceil (l.getWidth()) + 14, h = (int) std::ceil (l.getHeight()) + 10;
+    return juce::Rectangle<int> (screenPos.x > parentArea.getCentreX() ? screenPos.x - (w + 12) : screenPos.x + 18,
+                                 screenPos.y > parentArea.getCentreY() ? screenPos.y - (h + 6) : screenPos.y + 14, w, h)
+        .constrainedWithin (parentArea);
+}
+
+void S2TLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height)
+{
+    g.setColour (juce::Colour (0xe6181820));
+    g.fillRoundedRectangle (0.0f, 0.0f, (float) width, (float) height, 4.0f);
+    g.setColour (juce::Colour (0x40ffffff));
+    g.drawRoundedRectangle (0.5f, 0.5f, (float) width - 1.0f, (float) height - 1.0f, 4.0f, 1.0f);
+    tipLayout (text).draw (g, juce::Rectangle<float> (7.0f, 5.0f, (float) width - 14.0f, (float) height - 10.0f));
+}
+
 // ---------------------------------------------------------------- escaneo
 
 class Config::ScanThread : public juce::Thread

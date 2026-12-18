@@ -114,6 +114,31 @@ private:
         g.drawText (p->name, 8, 0, w - tagW - 16, h, juce::Justification::centredLeft, true);
     }
 
+    // Al dejar el ratón sobre un instrumento: ubicación, tamaño, fecha... y dónde están sus posibles duplicados.
+    juce::String getTooltipForRow (int row) override
+    {
+        const auto* p = entryAt (row);
+        if (p == nullptr) return {};
+        const juce::File f (p->path);
+        juce::int64 size = f.getSize();
+        if (f.isDirectory())
+            for (auto& c : f.findChildFiles (juce::File::findFiles, true)) size += c.getSize();
+
+        juce::String t = p->name;
+        if (p->vendor.isNotEmpty()) t << "  (" << p->vendor << ")";
+        t << "\n" << U ("Formato: ") << (p->isVst2 ? "VST2" : "VST3") << ", " << (p->is64 ? "64 bit" : "32 bit")
+          << "\n" << U ("Ubicación: ") << p->path
+          << "\n" << U ("Tamaño: ") << juce::File::descriptionOfSizeInBytes (size)
+          << "\n" << U ("Modificado: ") << f.getLastModificationTime().formatted ("%Y-%m-%d %H:%M");
+
+        juce::StringArray others;
+        for (auto& o : Config::get().plugins)
+            if (o.path != p->path && o.instrument != 0 && o.name.equalsIgnoreCase (p->name))
+                others.add (juce::String (o.isVst2 ? "VST2 " : "VST3 ") + (o.is64 ? "64" : "32") + " bit: " + o.path);
+        if (others.isEmpty()) return t;
+        return t + "\n\n" + U ("Posibles duplicados:") + "\n" + others.joinIntoString ("\n");
+    }
+
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override { openRow (row); }
     void returnKeyPressed (int row) override { openRow (row); }
     void deleteKeyPressed (int) override { askRemove(); }
@@ -545,7 +570,7 @@ void S2TEditor::paint (juce::Graphics& g)
         auto area = getLocalBounds().withTrimmedTop (menuH + transportH + stripH).withTrimmedBottom (keyboardHeight());
         if (sidebarVisible()) area.removeFromLeft (sideW);
         g.drawFittedText (detached != nullptr ? U ("Instrumento en ventana separada\n(Ver ▸ Instrumento en ventana separada para volver)")
-                                              : U ("Arrastra aquí un plugin .vst3 o .dll\no elígelo en la lista lateral"),
+                                              : U ("Arrastra aquí un plugin .vst3, .dll o .zip\no elígelo en la lista lateral"),
                           area.reduced (20), juce::Justification::centred, 3);
     }
     if (dragOver)
@@ -831,7 +856,7 @@ void S2TEditor::chooseFile (bool folder)
     auto start = juce::File ("C:\\Program Files\\Common Files\\VST3");
     if (! Config::get().folders.isEmpty()) start = juce::File (Config::get().folders[0]);
 
-    chooser = std::make_unique<juce::FileChooser> (U ("Abrir plugin"), start, folder ? "*.vst3" : "*.vst3;*.dll");
+    chooser = std::make_unique<juce::FileChooser> (U ("Abrir plugin"), start, folder ? "*.vst3" : "*.vst3;*.dll;*.zip");
     const auto fcFlags = juce::FileBrowserComponent::openMode
                          | (folder ? juce::FileBrowserComponent::canSelectDirectories
                                    : juce::FileBrowserComponent::canSelectFiles);
@@ -844,6 +869,7 @@ void S2TEditor::chooseFile (bool folder)
 
 void S2TEditor::openFile (const juce::File& f)
 {
+    if (f.hasFileExtension ("zip")) { openZip (f); return; }
     proc.loadPlugin (f, [] (const juce::String& err)
     {
         if (err.isNotEmpty())
@@ -851,10 +877,41 @@ void S2TEditor::openFile (const juce::File& f)
     });
 }
 
+// Un .zip con un VST dentro: se descomprime en %LOCALAPPDATA%\DSK\32to64\unzipped\<nombre> y se abre el plugin que contenga.
+void S2TEditor::openZip (const juce::File& zip)
+{
+    showNotice (U ("Descomprimiendo…"));
+    const auto dest = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                          .getChildFile ("DSK/32to64/unzipped").getChildFile (zip.getFileNameWithoutExtension());
+    juce::Thread::launch ([safe = juce::Component::SafePointer<S2TEditor> (this), zip, dest]
+    {
+        juce::String error;
+        const auto found = s2t::unzipPlugins (zip, dest, error);
+        juce::MessageManager::callAsync ([safe, found, error]
+        {
+            if (safe == nullptr) return;
+            safe->showNotice ({});
+            if (error.isNotEmpty())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "32to64", error);
+                return;
+            }
+            if (found.size() == 1) { safe->openFile (found[0]); return; }
+            juce::PopupMenu m;
+            m.addSectionHeader (U ("El ZIP contiene varios plugins:"));
+            for (int i = 0; i < found.size(); ++i) m.addItem (i + 1, found[i].getFileName());
+            m.showMenuAsync ({}, [safe, found] (int r)
+            {
+                if (safe != nullptr && r > 0) safe->openFile (found[r - 1]);
+            });
+        });
+    });
+}
+
 static bool isPluginFile (const juce::String& path)
 {
     const juce::File f (path);
-    return f.hasFileExtension ("vst3") || f.hasFileExtension ("dll");
+    return f.hasFileExtension ("vst3") || f.hasFileExtension ("dll") || f.hasFileExtension ("zip");
 }
 
 bool S2TEditor::isInterestedInFileDrag (const juce::StringArray& files)

@@ -194,7 +194,7 @@ public:
            "Each instrument runs in an external process, so if a plugin hangs, your DAW stays alive.");
 
         h ("Primeros pasos", "Getting started");
-        b ("Archivo ▸ Abrir… o arrastra un .vst3 sobre la ventana.", "File ▸ Open… or drag a .vst3 onto the window.");
+        b ("Archivo ▸ Abrir… o arrastra un .vst3, .dll o .zip (con un VST dentro) sobre la ventana.", "File ▸ Open… or drag a .vst3, .dll or .zip (with a VST inside) onto the window.");
         b ("Instrumentos ▸ Carpetas… para indicar dónde buscar y pulsa «Escanear». El escaneo solo ocurre cuando tú lo pides.",
            "Instruments ▸ Folders… to choose where to look, then press “Scan”. Scanning only happens when you ask for it.");
         b ("Lista lateral: escribe para filtrar y haz doble clic (o Intro) para cargar. Tecla Supr o clic derecho para quitar de la lista (pide confirmación; no se borra ningún archivo).",

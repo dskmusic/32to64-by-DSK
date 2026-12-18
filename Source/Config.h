@@ -59,11 +59,18 @@ private:
     friend class ScanThread;
 };
 
+// Descomprime un .zip en 'dest' y devuelve los plugins (.vst3 / .dll) que contiene. 'error' queda vacío si todo va bien.
+juce::Array<juce::File> unzipPlugins (const juce::File& zip, const juce::File& dest, juce::String& error);
+
 // LookAndFeel con la estética DSK (violeta, fondo oscuro/claro).
 class S2TLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     explicit S2TLookAndFeel (bool dark) { setDark (dark); }
     void setDark (bool dark);
+
+    // Tooltips discretos: texto pequeño, gris, sin llamar la atención.
+    juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> screenPos, juce::Rectangle<int> parentArea) override;
+    void drawTooltip (juce::Graphics&, const juce::String& text, int width, int height) override;
 };
 } // namespace s2t

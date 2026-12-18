@@ -191,6 +191,51 @@ int main (int argc, char** argv)
         h.unload();
     }
 
+    // ---- ZIP con un VST dentro ----
+    std::cout << "[1g] Abrir un ZIP\n";
+    {
+        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("s2t_zip_test");
+        tmp.deleteRecursively(); tmp.createDirectory();
+        const auto dll = tmp.getChildFile ("plug.dll"); dll.replaceWithText ("x");
+        const auto zip = tmp.getChildFile ("pack.zip");
+        { juce::ZipFile::Builder b; b.addFile (dll, 9, "Pack/Synth.dll"); b.addFile (dll, 9, "Pack/inner/Inside.vst3/Contents/x64/Inside.dll");
+          b.addFile (dll, 9, "Pack/Real.vst3/Contents/x64/Real.vst3"); // fichero dentro de un bundle .vst3
+          juce::FileOutputStream os (zip); CHECK (os.openedOk()); b.writeToStream (os, nullptr); }
+        juce::String zerr;
+        const auto found = s2t::unzipPlugins (zip, tmp.getChildFile ("out"), zerr);
+        std::cout << "  encontrados=" << found.size() << " err=" << zerr << "\n";
+        for (auto& f : found) std::cout << "   " << f.getFullPathName() << "\n";
+        CHECK (zerr.isEmpty());
+        CHECK (found.size() == 3); // Synth.dll + los dos .vst3 (bundles); el dll interno no cuenta
+        const auto bad = tmp.getChildFile ("bad.zip");
+        { juce::ZipFile::Builder b; b.addFile (dll, 9, "../evil.dll"); juce::FileOutputStream os (bad); b.writeToStream (os, nullptr); }
+        juce::String berr; const auto none = s2t::unzipPlugins (bad, tmp.getChildFile ("out2"), berr);
+        CHECK (none.isEmpty() && berr.isNotEmpty());
+        tmp.deleteRecursively();
+    }
+
+    if (const char* zp = std::getenv ("S2T_TEST_ZIP")) // ZIP real aportado por el usuario: descomprimir, cargar y sonar
+    {
+        std::cout << "[1h] ZIP real: " << zp << "\n";
+        juce::String zerr;
+        const auto dest = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("s2t_zip_real");
+        const auto found = s2t::unzipPlugins (juce::File (zp), dest, zerr);
+        CHECK (zerr.isEmpty() && found.size() >= 1);
+        if (found.size() >= 1)
+        {
+            std::cout << "  plugin=" << found[0].getFullPathName() << "\n";
+            InnerHost h; juce::String err;
+            CHECK (loadAndWait (h, found[0], err) && err.isEmpty() && h.isLoaded());
+            std::cout << "  nombre=" << h.getName() << " params=" << h.getNumParams() << " err=" << err << "\n";
+            h.prepare (48000.0, 512); pump (300);
+            const float peak = renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 300);
+            std::cout << "  pico=" << peak << "\n";
+            CHECK (peak > 0.0001f);
+            h.unload();
+        }
+        dest.deleteRecursively();
+    }
+
     // ---- Grabación y reproducción de tomas (Recorder) ----
     std::cout << "[1f] Grabar y reproducir una toma\n";
     {

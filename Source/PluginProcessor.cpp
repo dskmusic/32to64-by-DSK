@@ -179,7 +179,7 @@ void S2TProcessor::restartAfterFailure()
 juce::String S2TProcessor::getStatus() const
 {
     if (host.isLoaded())
-        return host.getName() + s2t::tr ("   ·   latencia: ") + juce::String (host.getLatency()) + " muestras";
+        return host.getName() + s2t::tr ("   ·   latencia: ") + juce::String (host.getLatency()) + s2t::tr (" muestras");
     if (lastError.isNotEmpty()) return lastError.upToFirstOccurrenceOf ("\n", false, false);
     return s2t::tr ("Sin plugin: usa Archivo ▸ Abrir…, la lista lateral o arrastra un .vst3 aquí");
 }

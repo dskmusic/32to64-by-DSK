@@ -41,7 +41,12 @@ static const std::unordered_map<std::string, const char*>& table()
         { "Las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o controlador MIDI)", "Notes keep sounding until pressed again (mouse, PC keyboard or MIDI controller)" },
         { "Soltar todo", "Release all" },
         { "Instrumento en ventana separada\n(Ver ▸ Instrumento en ventana separada para volver)", "Instrument in a separate window\n(View ▸ Instrument in separate window to return)" },
-        { "Arrastra aquí un plugin .vst3 o .dll\no elígelo en la lista lateral", "Drop a .vst3 or .dll plugin here\nor pick it from the side list" },
+        { "Arrastra aquí un plugin .vst3, .dll o .zip\no elígelo en la lista lateral", "Drop a .vst3, .dll or .zip plugin here\nor pick it from the side list" },
+        { "Descomprimiendo…", "Unzipping…" },
+        { "El ZIP está vacío o tiene rutas no válidas.", "The ZIP is empty or has invalid paths." },
+        { "No se pudo descomprimir el ZIP.", "Could not unzip the ZIP." },
+        { "No se encontró ningún plugin VST dentro del ZIP.", "No VST plugin found inside the ZIP." },
+        { "El ZIP contiene varios plugins:", "The ZIP contains several plugins:" },
         { "Grabación guardada: ", "Recording saved: " },
         { "  (Grabación ▸ Grabaciones… para reproducir o exportar)", "  (Recording ▸ Recordings… to play or export)" },
         { "Convirtiendo a MP3…", "Converting to MP3…" },
@@ -143,6 +148,11 @@ static const std::unordered_map<std::string, const char*>& table()
         { "No se pudo leer el plugin (no contiene ningún VST3 válido).", "Could not read the plugin (it contains no valid VST3)." },
         { "Error al cargar el plugin: ", "Error loading the plugin: " },
         { "Error al cargar el VST2: ", "Error loading the VST2: " },
+        { "Formato: ", "Format: " },
+        { "Ubicación: ", "Location: " },
+        { "Tamaño: ", "Size: " },
+        { "Modificado: ", "Modified: " },
+        { "Posibles duplicados:", "Possible duplicates:" },
     };
     return t;
 }
