@@ -1,0 +1,48 @@
+# 32to64 by DSK
+
+[English](README.md) · **Español**
+
+**Plugin VST3 y aplicación independiente para Windows** que permite a cualquier DAW de 64 bits tocar **instrumentos VST de 32 y 64 bits**.
+Cada instrumento se ejecuta en un proceso externo: si un plugin se cuelga o se cae, tu DAW sigue funcionando.
+
+![Ventana principal](docs/screenshots/main.png)
+
+Un instrumento VST2 de 32 bits (Synth1) funcionando dentro de 32to64:
+
+![VST2 32-bit](docs/screenshots/vst2_32bit.png)
+
+## Características
+- Abre un `.vst3` o un `.dll` VST2 desde el menú o arrastrándolo; detecta 32/64 bits automáticamente por la cabecera del archivo.
+- Salida de audio, entrada MIDI, todos los parámetros expuestos al DAW (hasta 512), estado guardado en el proyecto del DAW y latencia informada.
+- Interfaz del plugin incrustada (redimensionable) o en una **ventana separada**.
+- Gestor de carpetas con escaneo **a demanda**, lista de instrumentos con buscador, y confirmación siempre al eliminar.
+- **Teclado en pantalla** que siempre se ajusta al ancho, modo **mantener teclas**, teclado del PC (con cualquier foco en el standalone) y controlador MIDI automático.
+- **Grabación** (WAV 24 bits o MP3) solo del instrumento, con reproducción y exportación. **Metrónomo** (tempo, compás, cuenta previa, sincronía con el DAW) que nunca se cuela en las grabaciones.
+- Español / inglés (automático o **Ver ▸ Idioma**), tema claro/oscuro, manual ilustrado integrado (**Ayuda**).
+- **Portable**: los procesos auxiliares de 32/64 bits van dentro del plugin y del standalone y se extraen solos si faltan.
+- Si el proceso externo se cuelga: silencio y aviso, nunca se cae el DAW.
+
+Manual integrado (menú Ayuda):
+
+![Manual](docs/screenshots/help.png)
+
+## Descarga
+Mira [DOWNLOADS.md](DOWNLOADS.md) (siempre la última versión): instalador o ZIP portable (VST3 + standalone).
+El instalador deja el VST3 en `C:\Program Files\Common Files\VST3` y el standalone en `C:\Program Files\DSK\32to64`.
+
+## Compilar
+Visual Studio 2022 (C++ x64 + x86), CMake, Inno Setup 6 y [JUCE 9.0.7](https://github.com/juce-framework/JUCE) en `external/JUCE`:
+
+```powershell
+git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE.git external/JUCE
+./build.ps1        # resultado en dist/
+```
+
+GitHub Actions compila y publica las releases automáticamente al subir una etiqueta de versión (ver [docs/RELEASING.md](docs/RELEASING.md)).
+
+## Estado / pendiente
+- Los instrumentos VST2 (`.dll`) de 32 y 64 bits se cargan con un alojamiento propio mínimo (sin SDK de Steinberg). Aún no hay efectos ni multisalida.
+- Solo Windows por ahora; el código específico de plataforma está aislado para un futuro port a macOS/Linux.
+
+## Licencia
+AGPL-3.0 (ver [LICENSE](LICENSE)); usa [JUCE](https://juce.com) (AGPLv3 / comercial). © DSK Music.

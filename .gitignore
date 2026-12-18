@@ -1,0 +1,9 @@
+build*/
+dist/
+external/
+Resources/hosts/
+*.user
+.vs/
+_*.txt
+Resources/icon-proposals/
+/COMPARATIVA.md
