@@ -49,7 +49,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          Copy-Item (Get-Item dist/32to64_Setup_*.exe | Select-Object -First 1) dist/32to64_Setup.exe
+          Move-Item (Get-Item dist/32to64_Setup_*.exe | Select-Object -First 1) dist/32to64_Setup.exe -Force
+          Copy-Item "dist/32to64 Standalone.exe" dist/32to64_Standalone.exe -Force
 
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -57,6 +58,6 @@ jobs:
         with:
           files: |
             dist/32to64_Setup.exe
-            dist/32to64_Setup_*.exe
+            dist/32to64_Standalone.exe
             dist/32to64_Portable.zip
           generate_release_notes: true

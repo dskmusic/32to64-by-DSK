@@ -6,7 +6,7 @@
 namespace s2t
 {
 constexpr const char* kAppName = "32to64 by DSK";
-constexpr const char* kVersion = "1.0.1";
+constexpr const char* kVersion = "1.0.2";
 constexpr const char* kCompany = "DSK Music";
 
 inline juce::Colour accent() { return juce::Colour (0xff7c6cf0); } // violeta DSK
