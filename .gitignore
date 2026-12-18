@@ -7,3 +7,15 @@ Resources/hosts/
 _*.txt
 Resources/icon-proposals/
 /COMPARATIVA.md
+
+.backups/
+__pycache__/
+*.pyc
+*.rar
+*.zip
+*.bak
+*.log
+.vscode/
+.idea/
+iso/
+CREAR BACKUP.pyw
