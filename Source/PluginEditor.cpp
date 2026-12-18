@@ -263,7 +263,8 @@ private:
     }
     bool handle (WPARAM w, const KBDLLHOOKSTRUCT& k)
     {
-        if (k.flags & LLKHF_INJECTED) return false;
+        static const bool allowInjected = juce::SystemStats::getEnvironmentVariable ("S2T_ALLOW_INJECTED_KEYS", {}) == "1"; // solo para grabar demos
+        if ((k.flags & LLKHF_INJECTED) && ! allowInjected) return false;
         const DWORD vk = k.vkCode;
         if (w == WM_KEYUP || w == WM_SYSKEYUP)
         {

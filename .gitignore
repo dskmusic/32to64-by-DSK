@@ -19,3 +19,9 @@ __pycache__/
 .idea/
 iso/
 CREAR BACKUP.pyw
+
+DOWNLOADS.md
+COMPARATIVA.md
+publish.bat
+SUBIR CAMBIOS.bat
+docs/RELEASING.md

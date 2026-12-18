@@ -27,7 +27,7 @@ Built-in manual (Help menu):
 ![Manual](docs/screenshots/help.png)
 
 ## Download
-See [DOWNLOADS.md](DOWNLOADS.md) (always the latest release): installer, or portable ZIP (VST3 + standalone).
+See [Releases](https://github.com/dskmusic/32to64-by-DSK/releases/latest) (always the latest release): installer, or portable ZIP (VST3 + standalone).
 The installer puts the VST3 in `C:\Program Files\Common Files\VST3` and the standalone in `C:\Program Files\DSK\32to64`.
 
 ## Build

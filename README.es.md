@@ -27,7 +27,7 @@ Manual integrado (menú Ayuda):
 ![Manual](docs/screenshots/help.png)
 
 ## Descarga
-Mira [DOWNLOADS.md](DOWNLOADS.md) (siempre la última versión): instalador o ZIP portable (VST3 + standalone).
+Mira [Releases](https://github.com/dskmusic/32to64-by-DSK/releases/latest) (siempre la última versión): instalador o ZIP portable (VST3 + standalone).
 El instalador deja el VST3 en `C:\Program Files\Common Files\VST3` y el standalone en `C:\Program Files\DSK\32to64`.
 
 ## Compilar
