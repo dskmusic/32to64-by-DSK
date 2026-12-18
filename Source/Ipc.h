@@ -18,15 +18,17 @@
 
 namespace s2t::ipc
 {
-constexpr uint32_t kMagic = 0x34365432;
+constexpr uint32_t kMagic = 0x34365433;   // sube al cambiar el diseño de Shared: un host.exe antiguo falla limpio
 constexpr int kMaxParams = 512;      // slots de parámetros expuestos al DAW
 constexpr int kMaxBlock  = 8192;     // muestras máximas por bloque
+constexpr int kMaxChannels = 16;     // canales de salida (8 pares estéreo)
+constexpr int kMaxPrograms = 4096;   // presets listados como máximo
 constexpr int kMaxMidi   = 1024;
 constexpr int kNameLen   = 64;
 constexpr int kPayload   = 16 * 1024 * 1024; // chunk de estado máx. 16 MB
 
 enum Cmd : int32_t { CmdNone = 0, CmdLoad, CmdUnload, CmdPrepare, CmdGetState, CmdSetState,
-                     CmdShowEditor, CmdHideEditor, CmdQuit };
+                     CmdShowEditor, CmdHideEditor, CmdQuit, CmdGetPrograms, CmdSetProgram };
 
 #pragma pack(push, 8)
 struct MidiEv      { int32_t pos; uint8_t len; uint8_t d[3]; };
@@ -39,17 +41,20 @@ struct Shared
     // ---- canal de audio (plugin -> host -> plugin), un bloque por petición ----
     uint32_t reqSeq, doneSeq;
     int32_t numSamples, numMidi, numParams;
+    int32_t outChannels;      // canales de salida que pide el llamador en este bloque (1..kMaxChannels)
     int32_t hasPlayhead, playing, tsNum, tsDen;
     double bpm, ppq;
     int64_t samplePos;
     MidiEv midi[kMaxMidi];
     ParamChange params[kMaxParams];
-    float audio[2][kMaxBlock];
+    float audio[kMaxChannels][kMaxBlock];
 
     // ---- estado host -> plugin (el plugin lo lee por polling) ----
     std::atomic<uint32_t> heartbeat;
     std::atomic<int32_t> latency, numParamsLoaded, editorW, editorH, editorResizable;
     std::atomic<uint32_t> editorSerial, namesSerial;
+    std::atomic<int32_t> programCount, programCurrent;   // presets del instrumento (los publica el host, ~10 Hz)
+    std::atomic<int32_t> outPairs;                       // pares estéreo de salida que se desean (lo fija el llamador antes de Load/Prepare)
     std::atomic<uint32_t> paramSerial[kMaxParams];
     std::atomic<float> paramValue[kMaxParams];
     char paramName[kMaxParams][kNameLen];

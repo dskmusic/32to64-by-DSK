@@ -57,7 +57,7 @@ void Recorder::mixMetronome (juce::AudioBuffer<float>& buf, int from, double bpm
             {
                 const float env = std::exp (-(float) clickPos / (float) (clickLen * 0.25f));
                 const float s = std::sin (juce::MathConstants<float>::twoPi * clickFreq * (float) clickPos / (float) sampleRate) * env * vol * 0.6f;
-                for (int c = 0; c < buf.getNumChannels(); ++c) buf.getWritePointer (c)[i] += s;
+                for (int c = 0; c < juce::jmin (2, buf.getNumChannels()); ++c) buf.getWritePointer (c)[i] += s; // solo la salida principal
                 ++clickPos;
             }
         }

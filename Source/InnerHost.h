@@ -13,6 +13,7 @@ class InnerHost
 {
 public:
     static constexpr int kMaxParams = s2t::ipc::kMaxParams;
+    static constexpr int kMaxPairs  = s2t::ipc::kMaxChannels / 2;
 
     struct Listener
     {
@@ -25,6 +26,7 @@ public:
         virtual void innerEditorResized (int /*w*/, int /*h*/) {}
         virtual void innerLatencyChanged (int /*samples*/) {}
         virtual void innerNamesChanged() {}
+        virtual void innerProgramChanged (int /*current*/, int /*count*/) {} // cambia el preset (desde el propio plugin o desde aquí)
     };
 
     InnerHost();
@@ -38,6 +40,13 @@ public:
     void unload();
     void showEditor (std::function<void (void* hwnd, int w, int h, bool resizable, const juce::String& err)> cb);
     void hideEditor();
+    // Presets del instrumento (el nombre se pide al abrir el desplegable; el índice actual llega por poll()).
+    void fetchPrograms (std::function<void (const juce::StringArray& names, int current)> cb);
+    void setProgram (int index);
+    int getProgramCount() const noexcept   { return programCount.load(); }
+    int getProgramCurrent() const noexcept { return programCurrent.load(); }
+    // Pares estéreo de salida deseados (1 = estéreo). Se aplica en el siguiente prepare().
+    void setOutputPairs (int pairs) noexcept { outPairsWanted = juce::jlimit (1, s2t::ipc::kMaxChannels / 2, pairs); }
     void poll(); // ~30 Hz: lee el estado compartido y avisa a los listeners
 
     bool isLoaded() const noexcept { return state.load() == Running; }
@@ -94,6 +103,8 @@ private:
     std::array<std::atomic<float>, kMaxParams> pending {};
     std::array<std::atomic<bool>, kMaxParams> dirty {};
     std::atomic<int> latency { 0 }, numParams { 0 };
+    std::atomic<int> programCount { 0 }, programCurrent { 0 }, outPairsWanted { 1 };
+    int lastProgCount = 0, lastProgCurrent = 0;
 
     // polling
     std::array<uint32_t, kMaxParams> lastParamSerial {};

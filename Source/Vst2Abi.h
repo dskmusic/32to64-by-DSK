@@ -66,10 +66,10 @@ struct TimeInfo
 
 constexpr int32_t kMagic = 0x56737450; // 'VstP'
 // opcodes del plugin
-enum : int32_t { effOpen = 0, effClose = 1, effGetParamLabel = 6, effGetParamDisplay = 7, effGetParamName = 8,
+enum : int32_t { effOpen = 0, effClose = 1, effSetProgram = 2, effGetProgram = 3, effGetProgramName = 5, effGetParamLabel = 6, effGetParamDisplay = 7, effGetParamName = 8,
                  effSetSampleRate = 10, effSetBlockSize = 11, effMainsChanged = 12, effEditGetRect = 13, effEditOpen = 14,
                  effEditClose = 15, effEditIdle = 19, effGetChunk = 23, effSetChunk = 24, effProcessEvents = 25,
-                 effGetEffectName = 45, effGetVendorString = 47, effGetProductString = 48, effStartProcess = 71, effStopProcess = 72 };
+                 effGetProgramNameIndexed = 29, effGetEffectName = 45, effGetVendorString = 47, effGetProductString = 48, effBeginSetProgram = 67, effEndSetProgram = 68, effStartProcess = 71, effStopProcess = 72 };
 // opcodes del host
 enum : int32_t { amAutomate = 0, amVersion = 1, amCurrentId = 2, amIdle = 3, amWantMidi = 6, amGetTime = 7, amIOChanged = 13,
                  amSizeWindow = 15, amGetSampleRate = 16, amGetBlockSize = 17, amGetVendorString = 32, amGetProductString = 33,

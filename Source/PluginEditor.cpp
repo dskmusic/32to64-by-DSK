@@ -2,10 +2,28 @@
 #include "PluginEditor.h"
 #include "Dialogs.h"
 #include "RecordingsDialog.h"
+#include "MidiMapDialog.h"
+#include "UpdateCheck.h"
 #include <map>
 
 using s2t::Config;
 static juce::String U (const char* s) { return s2t::tr (s); }
+static juce::String gNewVersion, gNewUrl; // versión nueva detectada (compartida por todos los editores del proceso)
+static bool gAutoChecked = false;
+
+namespace s2t
+{
+bool isHwndMaximised (void* h)
+{
+   #if JUCE_WINDOWS
+    return h != nullptr && IsZoomed ((HWND) h) != 0;
+   #else
+    juce::ignoreUnused (h);
+    return false;
+   #endif
+}
+}
+static bool isMaximised (const juce::Component* c) { auto* p = c != nullptr ? c->getPeer() : nullptr; return p != nullptr && s2t::isHwndMaximised (p->getNativeHandle()); }
 
 // ================================================================ Lista lateral
 
@@ -20,6 +38,16 @@ public:
         search.setTextToShowWhenEmpty (U ("Buscar instrumento…"), juce::Colours::grey);
         search.onTextChange = [this] { rebuild(); };
         search.setEscapeAndReturnKeysConsumed (false);
+
+        addAndMakeVisible (filterBox);
+        filterBox.onChange = [this]
+        {
+            auto& c = Config::get();
+            c.listFilter = juce::jmax (0, filterBox.getSelectedId() - 1);
+            c.save();
+            rebuild();
+        };
+        fillFilterBox();
 
         addAndMakeVisible (list);
         list.setModel (this);
@@ -49,6 +77,8 @@ public:
     {
         auto r = getLocalBounds().reduced (6);
         search.setBounds (r.removeFromTop (26));
+        r.removeFromTop (4);
+        filterBox.setBounds (r.removeFromTop (24));
         r.removeFromTop (6);
         auto bottom = r.removeFromBottom (28);
         removeBtn.setBounds (bottom.removeFromRight (70));
@@ -60,9 +90,23 @@ public:
     }
 
 private:
+    void fillFilterBox()
+    {
+        const int sel = Config::get().listFilter;
+        filterBox.clear (juce::dontSendNotification);
+        int id = 1;
+        for (auto t : { "Todos", "Favoritos ★", "Solo 64 bits", "Solo 32 bits", "Solo VST3", "Solo VST2" })
+            filterBox.addItem (U (t), id++);
+        filterBox.setSelectedId (sel + 1, juce::dontSendNotification);
+    }
+
+    // Prioridad entre duplicados (mismo nombre): 64 bits antes que 32, VST3 antes que VST2.
+    static int rank (const s2t::PluginEntry& p) { return (p.is64 ? 2 : 0) + (p.isVst2 ? 0 : 1); }
+
     void rebuild()
     {
         auto& cfg = Config::get();
+        fillFilterBox();
         const auto q = search.getText().trim();
         visible.clear();
         for (int i = 0; i < cfg.plugins.size(); ++i)
@@ -70,8 +114,30 @@ private:
             const auto& p = cfg.plugins.getReference (i);
             if (p.instrument == 0) continue; // efectos conocidos: fuera
             if (q.isNotEmpty() && ! p.name.containsIgnoreCase (q) && ! p.vendor.containsIgnoreCase (q)) continue;
+            switch (cfg.listFilter)
+            {
+                case 1: if (! cfg.isFavorite (p.path)) continue; break;
+                case 2: if (! p.is64) continue; break;
+                case 3: if (p.is64) continue; break;
+                case 4: if (p.isVst2) continue; break;
+                case 5: if (! p.isVst2) continue; break;
+                default: break;
+            }
+            if (cfg.hideDuplicates && ! cfg.isFavorite (p.path))
+            {
+                bool hasBetter = false;
+                for (int j = 0; j < cfg.plugins.size() && ! hasBetter; ++j)
+                {
+                    const auto& o = cfg.plugins.getReference (j);
+                    if (j == i || o.instrument == 0 || ! o.name.equalsIgnoreCase (p.name)) continue;
+                    hasBetter = rank (o) > rank (p) || (rank (o) == rank (p) && j < i);
+                }
+                if (hasBetter) continue;
+            }
             visible.push_back (i);
         }
+        // los favoritos primero (el resto conserva el orden alfabético)
+        std::stable_partition (visible.begin(), visible.end(), [&] (int i) { return cfg.isFavorite (cfg.plugins.getReference (i).path); });
         list.updateContent();
         list.repaint();
         scanBtn.setButtonText (cfg.isScanning() ? U ("Cancelar escaneo") : U ("Escanear"));
@@ -109,9 +175,16 @@ private:
         g.setColour (p->is64 ? fg.withAlpha (0.5f) : s2t::accent());
         g.drawText (tag, w - tagW - 4, 0, tagW, h, juce::Justification::centredRight);
 
+        const bool fav = Config::get().isFavorite (p->path);
+        if (fav)
+        {
+            g.setColour (juce::Colour (0xffe8b923));
+            g.setFont (juce::FontOptions (13.0f));
+            g.drawText (juce::String::fromUTF8 ("\xe2\x98\x85"), 4, 0, 14, h, juce::Justification::centred);
+        }
         g.setColour (fg);
         g.setFont (juce::FontOptions (14.0f));
-        g.drawText (p->name, 8, 0, w - tagW - 16, h, juce::Justification::centredLeft, true);
+        g.drawText (p->name, fav ? 20 : 8, 0, w - tagW - (fav ? 28 : 16), h, juce::Justification::centredLeft, true);
     }
 
     // Al dejar el ratón sobre un instrumento: ubicación, tamaño, fecha... y dónde están sus posibles duplicados.
@@ -147,14 +220,23 @@ private:
     {
         if (! e.mods.isPopupMenu()) return;
         list.selectRow (row);
+        const auto* p = entryAt (row);
+        if (p == nullptr) return;
+        const auto path = p->path;
+        const bool fav = Config::get().isFavorite (path);
         juce::PopupMenu m;
         m.addItem (1, U ("Abrir"));
+        m.addItem (3, fav ? U ("Quitar de favoritos") : U ("Añadir a favoritos ★"));
+        m.addItem (4, U ("Ocultar duplicados (prefiere 64 bits y VST3)"), true, Config::get().hideDuplicates);
+        m.addSeparator();
         m.addItem (2, U ("Quitar de la lista…"));
-        m.showMenuAsync ({}, [safe = juce::Component::SafePointer<PluginListPanel> (this), row] (int r)
+        m.showMenuAsync ({}, [safe = juce::Component::SafePointer<PluginListPanel> (this), row, path, fav] (int r)
         {
             if (safe == nullptr) return;
             if (r == 1) safe->openRow (row);
             if (r == 2) safe->askRemove();
+            if (r == 3) Config::get().setFavorite (path, ! fav);
+            if (r == 4) { auto& c = Config::get(); c.hideDuplicates = ! c.hideDuplicates; c.save(); c.sendChangeMessage(); }
         });
     }
 
@@ -175,6 +257,7 @@ private:
     }
 
     juce::TextEditor search;
+    juce::ComboBox filterBox;
     juce::ListBox list;
     juce::Label count;
     juce::TextButton scanBtn, removeBtn;
@@ -491,7 +574,25 @@ S2TEditor::S2TEditor (S2TProcessor& p)
     holdBtn.setToggleState (proc.getHoldKeys(), juce::dontSendNotification);
     holdBtn.onClick = [this] { proc.setHoldKeys (holdBtn.getToggleState()); };
     addAndMakeVisible (releaseBtn);
+    for (auto* b : { &presetBtn, &prevPresetBtn, &nextPresetBtn }) addChildComponent (*b);
+    addChildComponent (updateBtn);
+    updateBtn.onClick = [] { if (gNewUrl.isNotEmpty()) juce::URL (gNewUrl).launchInDefaultBrowser(); };
+    if (s2t::autoCheckDue() && ! gAutoChecked)
+    {
+        gAutoChecked = true;
+        s2t::checkForUpdates ([safe = juce::Component::SafePointer<S2TEditor> (this)] (bool, const juce::String& v, const juce::String& url)
+        {
+            if (v.isNotEmpty()) { gNewVersion = v; gNewUrl = url; }
+            if (safe != nullptr) safe->applyUpdateUi();
+        });
+    }
+    prevPresetBtn.setButtonText (juce::String::fromUTF8 ("\xe2\x97\x80"));
+    nextPresetBtn.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xb6"));
+    presetBtn.onClick = [this] { showPresetMenu(); };
+    prevPresetBtn.onClick = [this] { stepPreset (-1); };
+    nextPresetBtn.onClick = [this] { stepPreset (+1); };
     retranslate();
+    applyUpdateUi();
     releaseBtn.onClick = [this] { proc.releaseAllKeys(); };
 
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
@@ -507,7 +608,7 @@ S2TEditor::S2TEditor (S2TProcessor& p)
 
     proc.host.addListener (this);
     Config::get().addChangeListener (this);
-    if (proc.host.isLoaded()) attachView();
+    if (proc.host.isLoaded()) { attachView(); innerProgramChanged (proc.host.getProgramCurrent(), proc.host.getProgramCount()); }
     startTimer (60);
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<S2TEditor> (this)]
                                      { if (safe != nullptr && safe->keyboard->isVisible()) safe->keyboard->grabKeyboardFocus(); });
@@ -517,6 +618,7 @@ S2TEditor::~S2TEditor()
 {
     stopTimer();
     if (recDialog != nullptr) recDialog->exitModalState (0); // la ventana de grabaciones usa el procesador
+    if (midiDialog != nullptr) midiDialog->exitModalState (0);
     Config::get().removeChangeListener (this);
     proc.host.removeListener (this);
     menuBar.setModel (nullptr);
@@ -538,6 +640,10 @@ void S2TEditor::retranslate()
     holdBtn.setButtonText (U ("Mantener teclas"));
     holdBtn.setTooltip (U ("Las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o controlador MIDI)"));
     releaseBtn.setButtonText (U ("Soltar todo"));
+    applyUpdateUi();
+    presetBtn.setTooltip (U ("Presets del instrumento cargado (también puedes usar el selector del propio plugin)"));
+    prevPresetBtn.setTooltip (U ("Preset anterior"));
+    nextPresetBtn.setTooltip (U ("Preset siguiente"));
 }
 
 bool S2TEditor::sidebarVisible() const { return Config::get().showSidebar; }
@@ -583,6 +689,13 @@ void S2TEditor::paint (juce::Graphics& g)
 void S2TEditor::resized()
 {
     if (! adjusting) lastUserResizeMs = juce::Time::getMillisecondCounter();
+    if (auto* win = topWindow())
+    {
+        const bool full = isMaximised (win);
+        if (wasFull && ! full && ! adjusting && hasView && detached == nullptr) // el usuario pasó de maximizada a normal: se adapta al plugin
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<S2TEditor> (this)] { if (safe != nullptr) safe->fitWindow (false); });
+        wasFull = full;
+    }
 
     auto r = getLocalBounds();
     menuBar.setBounds (r.removeFromTop (menuH));
@@ -599,6 +712,15 @@ void S2TEditor::resized()
     releaseBtn.setBounds (strip.removeFromRight (86).reduced (0, 2));
     strip.removeFromRight (6);
     holdBtn.setBounds (strip.removeFromRight (140));
+    if (updateBtn.isVisible()) { strip.removeFromRight (6); updateBtn.setBounds (strip.removeFromRight (120).reduced (0, 2)); }
+    if (progCount > 1)
+    {
+        strip.removeFromRight (6);
+        nextPresetBtn.setBounds (strip.removeFromRight (26).reduced (0, 2));
+        presetBtn.setBounds (strip.removeFromRight (juce::jlimit (140, 260, strip.getWidth() / 2)).reduced (0, 2));
+        prevPresetBtn.setBounds (strip.removeFromRight (26).reduced (0, 2));
+        strip.removeFromRight (6);
+    }
     status.setBounds (strip);
 
     if (hasView && detached == nullptr)
@@ -646,22 +768,124 @@ void S2TEditor::attachView()
     });
 }
 
+// ---------------------------------------------------------------- presets del instrumento
+
+void S2TEditor::updatePresetUi()
+{
+    const bool show = progCount > 1;
+    for (auto* b : { &presetBtn, &prevPresetBtn, &nextPresetBtn }) b->setVisible (show);
+    if (show)
+    {
+        const auto nm = juce::isPositiveAndBelow (progCur, progNames.size()) ? progNames[progCur].trim() : juce::String();
+        presetBtn.setButtonText (juce::String (progCur + 1) + "/" + juce::String (progCount) + (nm.isNotEmpty() ? "  " + nm : juce::String()));
+    }
+    if (keyboard != nullptr) resized();
+}
+
+void S2TEditor::innerProgramChanged (int current, int count)
+{
+    progCur = current; progCount = count;
+    if (count > 1 && progNames.size() != count)
+        proc.host.fetchPrograms ([safe = juce::Component::SafePointer<S2TEditor> (this)] (const juce::StringArray& n, int c)
+        {
+            if (safe == nullptr) return;
+            safe->progNames = n; safe->progCur = c; safe->updatePresetUi();
+        });
+    updatePresetUi();
+}
+
+void S2TEditor::stepPreset (int delta)
+{
+    if (progCount < 2) return;
+    progCur = (progCur + delta + progCount) % progCount;
+    proc.host.setProgram (progCur);
+    proc.markProjectDirty();
+    updatePresetUi();
+}
+
+void S2TEditor::showPresetMenu()
+{
+    proc.host.fetchPrograms ([safe = juce::Component::SafePointer<S2TEditor> (this)] (const juce::StringArray& names, int cur)
+    {
+        if (safe == nullptr || names.isEmpty()) return;
+        safe->progNames = names; safe->progCur = cur; safe->updatePresetUi();
+        juce::PopupMenu m;
+        for (int i = 0; i < names.size(); ++i)
+        {
+            const auto nm = names[i].trim();
+            m.addItem (i + 1, juce::String (i + 1) + ".  " + (nm.isNotEmpty() ? nm : U ("Preset ") + juce::String (i + 1)), true, i == cur);
+        }
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&safe->presetBtn).withMaximumNumColumns (4), [safe] (int r)
+        {
+            if (safe == nullptr || r <= 0) return;
+            safe->progCur = r - 1;
+            safe->proc.host.setProgram (r - 1);
+            safe->proc.markProjectDirty();
+            safe->updatePresetUi();
+        });
+    });
+}
+
 void S2TEditor::innerAboutToUnload()
 {
+    progCount = 0; progNames.clear(); updatePresetUi();
     if (hasView) { view.setHWND (nullptr); if (detached != nullptr) detached->view.setHWND (nullptr); }
     hasView = false;
     repaint();
 }
 
-void S2TEditor::fitWindow()
+juce::ResizableWindow* S2TEditor::topWindow() const
+{
+    return proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone ? dynamic_cast<juce::ResizableWindow*> (getTopLevelComponent()) : nullptr;
+}
+
+// Adapta la ventana al tamaño del plugin cargado. Standalone: si el plugin es mayor que la pantalla, se maximiza;
+// si estaba maximizada y el plugin cabe, vuelve a tamaño normal. En el VST se pide el tamaño al anfitrión.
+void S2TEditor::fitWindow (bool allowMaximise)
 {
     const int w = juce::jmax (minW, (sidebarVisible() ? sideW : 0) + innerW);
     const int kb = Config::get().showKeyboard ? juce::jlimit (70, 130, w / 12) : 0;
     const int h = juce::jmax (minH + 140, menuH + transportH + stripH + innerH + kb);
+
+    if (auto* win = topWindow())
+    {
+        const auto area = juce::Desktop::getInstance().getDisplays().getDisplayForRect (win->getScreenBounds())->userBounds.toNearestInt();
+        const int extraW = win->getWidth() - getWidth(), extraH = win->getHeight() - getHeight(); // marco y barra de título
+        const bool tooBig = w + extraW > area.getWidth() || h + extraH > area.getHeight();
+        if (tooBig && allowMaximise)
+        {
+            if (! isMaximised (win)) win->setFullScreen (true);
+            resized();
+            return;
+        }
+        if (tooBig && ! isMaximised (win))
+        {
+            adjusting = true;
+            setSize (juce::jmin (w, area.getWidth() - extraW), juce::jmin (h, area.getHeight() - extraH));
+            adjusting = false;
+            resized();
+            return;
+        }
+        if (isMaximised (win))
+        {
+            if (juce::Time::getMillisecondCounter() < Config::get().keepMaxUntilMs) { resized(); return; } // arranque: se respeta la ventana maximizada
+            win->setFullScreen (false);
+            juce::Timer::callAfterDelay (200, [safe = juce::Component::SafePointer<S2TEditor> (this)] { if (safe != nullptr) safe->fitWindow (false); });
+            return;
+        }
+    }
     adjusting = true;
     setSize (w, h);
     adjusting = false;
     resized();
+}
+
+void S2TEditor::applyUpdateUi()
+{
+    updateBtn.setVisible (gNewVersion.isNotEmpty());
+    updateBtn.setButtonText (juce::String::fromUTF8 ("\xe2\xac\x86 v") + gNewVersion);
+    updateBtn.setTooltip (U ("Hay una versión nueva de 32to64 en GitHub. Pulsa para abrir la página de descarga."));
+    if (keyboard != nullptr) resized(); // (también se llama durante la construcción)
 }
 
 void S2TEditor::innerEditorResized (int w, int h)
@@ -716,6 +940,8 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
             m.addItem (10, U ("Carpetas…"));
             m.addItem (11, cfg.isScanning() ? U ("Cancelar escaneo") : U ("Escanear ahora"));
             m.addItem (12, U ("Restaurar eliminados (") + juce::String (cfg.excluded.size()) + ")", cfg.excluded.size() > 0);
+            m.addSeparator();
+            m.addItem (13, U ("Ocultar duplicados (prefiere 64 bits y VST3)"), true, cfg.hideDuplicates);
             break;
         case 2:
             m.addItem (50, rec.isRecording() ? U ("Detener grabación") : U ("Grabar"));
@@ -729,6 +955,8 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
             m.addItem (40, U ("Mostrar teclado"), true, cfg.showKeyboard);
             m.addItem (41, U ("Mantener teclas"), true, proc.getHoldKeys());
             m.addItem (42, U ("Soltar todas las teclas"));
+            m.addSeparator();
+            m.addItem (44, U ("Controles MIDI (CC)…"), proc.host.isLoaded());
             if (pcKeys != nullptr)
                 m.addItem (43, U ("Teclado del PC siempre activo (aunque el foco esté en el plugin)"), true, pcKeys->enabled.load());
             break;
@@ -749,6 +977,9 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
         default:
             m.addItem (30, U ("Ayuda y acerca de 32to64…"));
             m.addItem (31, U ("Ver carpeta de configuración"));
+            m.addSeparator();
+            m.addItem (32, U ("Buscar actualizaciones automáticamente (GitHub, 1 vez al día)"), true, cfg.checkUpdates);
+            m.addItem (33, U ("Buscar actualizaciones ahora"));
             break;
     }
     return m;
@@ -766,6 +997,7 @@ void S2TEditor::menuItemSelected (int id, int)
         case 10: s2t::showFoldersDialog (this); break;
         case 11: if (cfg.isScanning()) cfg.cancelScan(); else cfg.startScan(); break;
         case 12: cfg.restoreExcluded(); break;
+        case 13: cfg.hideDuplicates = ! cfg.hideDuplicates; cfg.save(); cfg.sendChangeMessage(); break;
         case 20: cfg.showSidebar = ! cfg.showSidebar; cfg.save(); cfg.sendChangeMessage(); break;
         case 21: cfg.dark = ! cfg.dark; cfg.save(); cfg.sendChangeMessage(); break;
         case 22: toggleDetach(); break;
@@ -773,6 +1005,20 @@ void S2TEditor::menuItemSelected (int id, int)
         case 60: case 61: case 62:
             cfg.lang = id == 60 ? "auto" : id == 61 ? "es" : "en";
             cfg.save(); cfg.sendChangeMessage(); break;
+        case 44: if (midiDialog == nullptr) midiDialog = s2t::showMidiMapDialog (this, proc); break;
+        case 32: cfg.checkUpdates = ! cfg.checkUpdates; cfg.save(); break;
+        case 33:
+            showNotice (U ("Buscando actualizaciones…"));
+            s2t::checkForUpdates ([safe = juce::Component::SafePointer<S2TEditor> (this)] (bool ok, const juce::String& v, const juce::String& url)
+            {
+                if (v.isNotEmpty()) { gNewVersion = v; gNewUrl = url; }
+                if (safe == nullptr) return;
+                safe->applyUpdateUi();
+                safe->showNotice (! ok ? U ("No se pudo consultar GitHub (¿sin conexión?).")
+                                  : v.isNotEmpty() ? U ("Hay una versión nueva: ") + v
+                                                   : U ("Ya tienes la última versión (") + s2t::kVersion + ")");
+            });
+            break;
         case 43: if (pcKeys != nullptr) pcKeys->enabled = ! pcKeys->enabled.load(); break;
         case 30: s2t::showHelpDialog (this); break;
         case 31: cfg.dir().startAsProcess(); break;

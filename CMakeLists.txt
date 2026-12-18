@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ThirtyTwoToSixtyFour VERSION 1.0.0 LANGUAGES C CXX)
+project(ThirtyTwoToSixtyFour VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -76,7 +76,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         Source/Recorder.cpp
         Source/Lang.cpp
         Source/Mp3Encoder.cpp
-        Source/RecordingsDialog.cpp
+        Source/RecordingsDialog.cpp Source/MidiMapDialog.cpp Source/UpdateCheck.cpp
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp)
     target_compile_definitions(S2T PUBLIC ${S2T_COMMON_DEFS} JUCE_STRICT_REFCOUNTEDPOINTER=1)
@@ -94,7 +94,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
 
     # Test de integración con IPC (carga un VST3 real; ver tests/host_test.cpp)
     juce_add_console_app(host_test PRODUCT_NAME "host_test")
-    target_sources(host_test PRIVATE tests/host_test.cpp Source/InnerHost.cpp Source/Config.cpp Source/Recorder.cpp Source/Mp3Encoder.cpp Source/Lang.cpp)
+    target_sources(host_test PRIVATE tests/host_test.cpp Source/InnerHost.cpp Source/Config.cpp Source/Recorder.cpp Source/Mp3Encoder.cpp Source/Lang.cpp Source/UpdateCheck.cpp)
     target_include_directories(host_test PRIVATE Source)
     target_compile_definitions(host_test PRIVATE ${S2T_COMMON_DEFS} JUCE_USE_WINRT_MIDI=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(host_test PRIVATE juce::juce_audio_utils juce::juce_audio_processors

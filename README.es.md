@@ -22,6 +22,12 @@ Un instrumento VST2 de 32 bits (Synth1) funcionando dentro de 32to64:
 - **Grabación** (WAV 24 bits o MP3) solo del instrumento, con reproducción y exportación. **Metrónomo** (tempo, compás, cuenta previa, sincronía con el DAW) que nunca se cuela en las grabaciones.
 - Español / inglés (automático o **Ver ▸ Idioma**), tema claro/oscuro, manual ilustrado integrado (**Ayuda**).
 - **Portable**: los procesos auxiliares de 32/64 bits van dentro del plugin y del standalone y se extraen solos si faltan.
+- **Selector de presets** del instrumento cargado (aunque el plugin no tenga el suyo); el preset elegido se guarda en el proyecto del DAW.
+- **Hasta 8 salidas estéreo** (VST3): estéreo por defecto, activa más desde tu DAW.
+- **Favoritos, filtros (32/64 bits, VST2/VST3) y ocultar duplicados** en la lista de instrumentos.
+- **Asignación de CC MIDI**: modo aprender y lista de los parámetros del instrumento.
+- **Aviso de actualizaciones**: consulta GitHub como mucho una vez al día (petición anónima; se desactiva en Ayuda).
+- El standalone recuerda si se cerró maximizado y adapta su ventana a cada instrumento.
 - Si el proceso externo se cuelga: silencio y aviso, nunca se cae el DAW.
 
 Manual integrado (menú Ayuda):
@@ -43,7 +49,7 @@ git clone --depth 1 --branch 9.0.7 https://github.com/juce-framework/JUCE.git ex
 GitHub Actions compila y publica las releases automáticamente al subir una etiqueta de versión (ver [docs/RELEASING.md](docs/RELEASING.md)).
 
 ## Estado / pendiente
-- Los instrumentos VST2 (`.dll`) de 32 y 64 bits se cargan con un alojamiento propio mínimo (sin SDK de Steinberg). Aún no hay efectos ni multisalida.
+- Los instrumentos VST2 (`.dll`) de 32 y 64 bits se cargan con un alojamiento propio mínimo (sin SDK de Steinberg). Aún no hay efectos.
 - Solo Windows por ahora; el código específico de plataforma está aislado para un futuro port a macOS/Linux.
 
 ## Licencia

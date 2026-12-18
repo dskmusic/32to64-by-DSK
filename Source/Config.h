@@ -6,8 +6,11 @@
 namespace s2t
 {
 constexpr const char* kAppName = "32to64 by DSK";
-constexpr const char* kVersion = "1.0.3";
+constexpr const char* kVersion = "1.1.0";
 constexpr const char* kCompany = "DSK Music";
+
+// JUCE no refleja en isFullScreen() una ventana maximizada con el botón del sistema: se pregunta a Windows (PluginEditor.cpp).
+bool isHwndMaximised (void* nativeHwnd);
 
 inline juce::Colour accent() { return juce::Colour (0xff7c6cf0); } // violeta DSK
 
@@ -35,6 +38,15 @@ public:
     bool recMp3 = false;   // formato de grabación: false = WAV 24 bits, true = MP3
     int mp3Kbps = 192;
     bool rememberLast = true;     // standalone: volver a cargar el último instrumento al abrir
+    bool winMax = false;          // standalone: la ventana estaba maximizada al cerrar
+    bool checkUpdates = true;     // consultar GitHub (como mucho una vez al día) por una versión nueva
+    juce::int64 lastUpdateCheck = 0; // ms desde 1970 de la última consulta
+    juce::StringArray favorites;  // rutas de los instrumentos favoritos
+    int listFilter = 0;           // 0 todos, 1 favoritos, 2 64 bits, 3 32 bits, 4 VST3, 5 VST2
+    juce::uint32 keepMaxUntilMs = 0; // (no se guarda) hasta ese instante no se des-maximiza la ventana al cargar el instrumento recordado
+    bool hideDuplicates = false;  // oculta el duplicado de menor prioridad (se prefiere 64 bits y VST3)
+    bool isFavorite (const juce::String& path) const { return favorites.contains (path); }
+    void setFavorite (const juce::String& path, bool on);
     juce::String lang = "auto";   // "auto" (idioma del sistema), "es" o "en"
     bool english() const { return lang == "en" || (lang != "es" && ! juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("es")); }
 
@@ -47,6 +59,9 @@ public:
     // Quitar de la lista (no borra el archivo) y recordarlo para que un re-escaneo no lo reañada.
     void removePlugin (const juce::String& path);
     void restoreExcluded();
+
+    // Versión numérica a comparar: "1.10.2" > "1.9.9". true si `a` es posterior a `b`.
+    static bool isNewerVersion (const juce::String& a, const juce::String& b);
 
 private:
     Config();

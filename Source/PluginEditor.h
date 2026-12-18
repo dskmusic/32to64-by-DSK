@@ -42,19 +42,25 @@ private:
 
     // InnerHost::Listener (hilo de mensajes)
     void innerAboutToUnload() override;
-    void innerLoaded() override { attachView(); }
+    void innerLoaded() override { progNames.clear(); attachView(); }
+    void innerProgramChanged (int current, int count) override;
     void innerEditorResized (int w, int h) override;
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override; // Config
     void timerCallback() override;
 
     void attachView();
-    void fitWindow();
+    void fitWindow (bool allowMaximise = true);
+    juce::ResizableWindow* topWindow() const;
+    void applyUpdateUi();
     void chooseFile (bool folder);
     void openZip (const juce::File&);
     void toggleRecording();
     void askUnload();
     void toggleDetach();
+    void showPresetMenu();
+    void stepPreset (int delta);
+    void updatePresetUi();
     void retranslate();
     juce::HWNDComponent& activeView();
     int keyboardHeight() const;
@@ -68,6 +74,12 @@ private:
     std::unique_ptr<S2TKeyboard> keyboard;
     juce::Label status;
     juce::ToggleButton holdBtn;
+    juce::TextButton presetBtn, prevPresetBtn, nextPresetBtn; // selector de presets del instrumento cargado
+    juce::TextButton updateBtn;   // aparece si hay una versión nueva en GitHub
+    juce::Component::SafePointer<juce::DialogWindow> midiDialog;
+    bool wasFull = false;
+    juce::StringArray progNames;
+    int progCur = 0, progCount = 0;
     juce::TextButton releaseBtn;
     juce::HWNDComponent view;
     std::unique_ptr<DetachedWindow> detached;

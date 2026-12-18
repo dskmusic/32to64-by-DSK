@@ -61,12 +61,24 @@ juce::File InnerHost::findHostExe (bool is64)
     if (envDir.isNotEmpty() && juce::File (envDir).getChildFile (exe).existsAsFile())
         return juce::File (envDir).getChildFile (exe);
 
+    // Si este binario lleva los hosts incrustados, solo vale un host del MISMO tamaño (misma versión): así un
+    // 32to64HostNN.exe antiguo que quedó en la misma carpeta (p. ej. Descargas) o en el registro nunca se usa.
+    auto usable = [&] (const juce::File& f)
+    {
+        if (! f.existsAsFile()) return false;
+       #if S2T_EMBEDDED_HOSTS
+        return f.getSize() == (is64 ? BinaryData::_32to64Host64_exeSize : BinaryData::_32to64Host32_exeSize);
+       #else
+        return true;
+       #endif
+    };
+
     // 1) Ruta relativa al módulo (DLL del plugin o exe del standalone): carpeta propia y hasta 5 padres.
     auto dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
     for (int i = 0; i < 6; ++i, dir = dir.getParentDirectory())
     {
-        if (dir.getChildFile (exe).existsAsFile()) return dir.getChildFile (exe);
-        if (dir.getChildFile ("32to64").getChildFile (exe).existsAsFile()) return dir.getChildFile ("32to64").getChildFile (exe);
+        if (usable (dir.getChildFile (exe))) return dir.getChildFile (exe);
+        if (usable (dir.getChildFile ("32to64").getChildFile (exe))) return dir.getChildFile ("32to64").getChildFile (exe);
     }
 
     // 2) Respaldo: clave de registro escrita por el instalador.
@@ -74,7 +86,7 @@ juce::File InnerHost::findHostExe (bool is64)
                       "HKEY_CURRENT_USER\\SOFTWARE\\DSK\\32to64\\InstallDir" })
     {
         const auto v = juce::WindowsRegistry::getValue (key);
-        if (v.isNotEmpty() && juce::File (v).getChildFile (exe).existsAsFile())
+        if (v.isNotEmpty() && usable (juce::File (v).getChildFile (exe)))
             return juce::File (v).getChildFile (exe);
     }
 
@@ -166,6 +178,7 @@ InnerHost::RpcReply InnerHost::rpc (Cmd cmd, int64_t a0, int64_t a1, const void*
     if (size > 0) std::memcpy (sh->payload, data, size);
     sh->payloadSize = (uint32_t) size;
     sh->cmd = cmd; sh->arg0 = a0; sh->arg1 = a1;
+    sh->outPairs = outPairsWanted.load();
     SetEvent (ctlReq);
 
     HANDLE hs[2] = { ctlDone, proc };
@@ -222,7 +235,10 @@ void InnerHost::load (const juce::File& fileIn, std::function<void (const juce::
             r = rpc (CmdLoad, doubleBits (sr), bs, utf8.data(), utf8.size(), 120000);
             if (! r.ok)
             {
-                err = r.exited ? s2t::tr ("El proceso externo se cerró al cargar el plugin (el plugin falló).")
+                DWORD ec = 0;
+                { const juce::SpinLock::ScopedLockType sl (chanLock); if (hProc != nullptr) GetExitCodeProcess (hProc, &ec); }
+                err = ec == 2 ? s2t::tr ("El proceso auxiliar es de otra versión de 32to64 (no se pudo conectar). Reinstala 32to64.") // el host sale con 2 si no abre el canal
+                    : r.exited ? s2t::tr ("El proceso externo se cerró al cargar el plugin (el plugin falló).")
                                : s2t::tr ("El proceso externo no responde al cargar el plugin.");
                 killHost();
             }
@@ -287,6 +303,7 @@ void InnerHost::unload()
     state = Idle;
     numParams = 0;
     latency = 0;
+    programCount = 0; programCurrent = 0; lastProgCount = 0; lastProgCurrent = 0;
     { const juce::ScopedLock il (infoLock); name = {}; path = {}; for (auto& n : paramNames) n = {}; }
     { const juce::ScopedLock cl (cacheLock); cachedState.reset(); }
     if (! wasDead)
@@ -345,7 +362,7 @@ void InnerHost::poll()
 
     struct Change { int slot; float v; bool gestureBegin; };
     std::vector<Change> changes;
-    int newLatency = -1, ew = -1, eh = -1;
+    int newLatency = -1, ew = -1, eh = -1, newProg = -1, newProgCount = 0;
     bool namesChanged = false, exited = false;
     int n = 0;
     {
@@ -359,6 +376,8 @@ void InnerHost::poll()
         {
             n = numParams.load();
             for (int i = 0; i < n; ++i) { snapSerial[(size_t) i] = sh->paramSerial[i].load(); snapValue[(size_t) i] = sh->paramValue[i].load(); }
+            { const int pc = sh->programCount.load(), pcur = sh->programCurrent.load();
+              if (pc != lastProgCount || pcur != lastProgCurrent) { lastProgCount = pc; lastProgCurrent = pcur; newProg = pcur; newProgCount = pc; } }
             if (const auto l = sh->latency.load(); l != lastLatency) { lastLatency = l; newLatency = l; }
             if (const auto e = sh->editorSerial.load(); e != lastEditorSerial) { lastEditorSerial = e; ew = sh->editorW; eh = sh->editorH; }
             if (const auto ns = sh->namesSerial.load(); ns != lastNamesSerial)
@@ -408,7 +427,35 @@ void InnerHost::poll()
 
     if (newLatency >= 0) { latency = newLatency; listeners.call ([&] (Listener& l) { l.innerLatencyChanged (newLatency); }); }
     if (namesChanged)    listeners.call ([] (Listener& l) { l.innerNamesChanged(); });
+    if (newProg >= 0)    { programCount = newProgCount; programCurrent = newProg; listeners.call ([&] (Listener& l) { l.innerProgramChanged (newProg, newProgCount); }); }
     if (ew > 0)          listeners.call ([&] (Listener& l) { l.innerEditorResized (ew, eh); });
+}
+
+// ---------------------------------------------------------------- presets
+
+void InnerHost::fetchPrograms (std::function<void (const juce::StringArray&, int)> cb)
+{
+    pool.addJob ([this, alive = alive, cb]
+    {
+        if (! *alive) return;
+        auto r = rpc (CmdGetPrograms, 0, 0, nullptr, 0, 10000);
+        juce::StringArray names;
+        if (r.ok && r.result == 0) names.addLines (r.msg);
+        const int cur = (int) r.a0;
+        juce::MessageManager::callAsync ([alive, cb, names, cur] { if (*alive) cb (names, cur); });
+    });
+}
+
+void InnerHost::setProgram (int index)
+{
+    if (state.load() == Running)
+        pool.addJob ([this, alive = alive, index]
+        {
+            if (! *alive) return;
+            rpc (CmdSetProgram, index, 0, nullptr, 0, 30000);
+            // Algunos plugins ignoran el cambio de preset desde el host: se vuelve a leer el valor REAL para que la interfaz no mienta.
+            juce::MessageManager::callAsync ([this, alive = alive] { if (*alive) lastProgCurrent = -1; });
+        });
 }
 
 // ---------------------------------------------------------------- parámetros / estado
@@ -484,6 +531,7 @@ void InnerHost::process (juce::AudioBuffer<float>& io, juce::MidiBuffer& midi, j
 
     auto* sh = chan->sh;
     sh->numSamples = n;
+    sh->outChannels = juce::jlimit (1, kMaxChannels, io.getNumChannels());
 
     int nm = 0;
     for (const auto m : midi)
@@ -527,8 +575,8 @@ void InnerHost::process (juce::AudioBuffer<float>& io, juce::MidiBuffer& midi, j
         timeouts = 0;
         for (int c = 0; c < io.getNumChannels(); ++c)
         {
-            if (c < 2) io.copyFrom (c, 0, sh->audio[c], n);
-            else       io.clear (c, 0, n);
+            if (c < kMaxChannels) io.copyFrom (c, 0, sh->audio[c], n);
+            else                  io.clear (c, 0, n);
         }
         return;
     }

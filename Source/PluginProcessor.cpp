@@ -38,12 +38,24 @@ private:
     std::atomic<float> value { 0.0f };
 };
 
+// Salida principal estéreo (activa) + 7 salidas estéreo opcionales (desactivadas por defecto: el DAW las activa si las quieres).
+juce::AudioProcessor::BusesProperties S2TProcessor::makeBuses()
+{
+    auto b = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    for (int i = 2; i <= InnerHost::kMaxPairs; ++i)
+        b = b.withOutput ("Output " + juce::String (i), juce::AudioChannelSet::stereo(), false);
+    return b;
+}
+
 S2TProcessor::S2TProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+    : AudioProcessor (makeBuses())
 {
     for (int i = 0; i < InnerHost::kMaxParams; ++i)
         addParameter (new Slot (host, i));
     holdScratch.ensureSize (4096); // sin reservas en el hilo de audio
+    for (auto& c : ccSlot) c = -1;
+    for (auto& d : ccDirty) d = false;
+    for (auto& v : ccVal) v = 0.0f;
     host.addListener (this);
     startTimerHz (30);
 }
@@ -57,6 +69,11 @@ S2TProcessor::~S2TProcessor()
 
 void S2TProcessor::prepareToPlay (double sr, int block)
 {
+    int top = 0; // índice de la última salida estéreo activa (pueden quedar huecos: salida 2 apagada y 3 encendida)
+    for (int i = 1; i < getBusCount (false); ++i) if (getBus (false, i)->isEnabled()) top = i;
+    host.setOutputPairs (top + 1);
+    wideCap = juce::jmax (block, 8192);
+    wide.setSize (2 * InnerHost::kMaxPairs, wideCap); // sin reservas en el hilo de audio
     host.prepare (sr, block);
     recorder.prepare (sr, block);
     setLatencySamples (host.getLatency());
@@ -65,8 +82,10 @@ void S2TProcessor::releaseResources() { host.release(); }
 
 bool S2TProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
-    return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo()
-           && l.getMainInputChannelSet().isDisabled();
+    if (l.getMainOutputChannelSet() != juce::AudioChannelSet::stereo() || ! l.getMainInputChannelSet().isDisabled()) return false;
+    for (int i = 1; i < l.outputBuses.size(); ++i)
+        if (! l.outputBuses.getReference (i).isDisabled() && l.outputBuses.getReference (i) != juce::AudioChannelSet::stereo()) return false;
+    return true;
 }
 
 void S2TProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -74,8 +93,69 @@ void S2TProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     juce::ScopedNoDenormals noDenormals;
     keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true); // ratón + teclado del PC
     applyHold (midi);
-    host.process (buffer, midi, getPlayHead());
+    applyCc (midi);
+    int top = 0;
+    for (int i = 1; i < getBusCount (false); ++i) if (getBus (false, i)->isEnabled()) top = i;
+    const int n = buffer.getNumSamples();
+    if (top == 0 || n > wideCap)
+        host.process (buffer, midi, getPlayHead());
+    else
+    {
+        // Varias salidas: el host rellena 2*(top+1) canales y se reparten por bus (los buses apagados no reciben nada).
+        wide.setSize (2 * (top + 1), n, false, false, true);
+        host.process (wide, midi, getPlayHead());
+        for (int i = 0; i <= top; ++i)
+            if (getBus (false, i)->isEnabled())
+            {
+                auto bb = getBusBuffer (buffer, false, i);
+                for (int c = 0; c < bb.getNumChannels(); ++c) bb.copyFrom (c, 0, wide, 2 * i + c, 0, n);
+            }
+    }
     recorder.process (buffer, getPlayHead()); // graba el instrumento y DESPUÉS mezcla metrónomo / reproducción
+}
+
+// CC -> parámetro. Hilo de audio: sin bloqueos ni reservas (el reparto a la interfaz lo hace flushCc en el hilo de mensajes).
+void S2TProcessor::applyCc (juce::MidiBuffer& midi)
+{
+    auto isCc = [] (const juce::MidiMessageMetadata& m) { return m.numBytes == 3 && (m.data[0] & 0xF0) == 0xB0; };
+    const int learn = learnSlot.load();
+    bool any = false;
+    for (const auto m : midi)
+        if (isCc (m) && (learn >= 0 || ccSlot[(size_t) m.data[1]].load() >= 0)) { any = true; break; }
+    if (! any) return;
+
+    holdScratch.clear();
+    for (const auto m : midi)
+    {
+        if (isCc (m))
+        {
+            const int cc = m.data[1];
+            const float v = (float) m.data[2] / 127.0f;
+            if (const int l = learnSlot.load(); l >= 0)
+            {
+                for (auto& c : ccSlot) if (c.load() == l) c = -1; // un parámetro, un CC
+                ccSlot[(size_t) cc] = (int16_t) l;
+                learnSlot = -1;
+                ++ccVersion;
+            }
+            if (const int sl = ccSlot[(size_t) cc].load(); sl >= 0)
+            {
+                host.pushParam (sl, v);
+                ccVal[(size_t) sl] = v; ccDirty[(size_t) sl] = true;
+                continue; // el CC asignado no llega al instrumento
+            }
+        }
+        holdScratch.addEvent (m.data, m.numBytes, m.samplePosition);
+    }
+    midi.swapWith (holdScratch);
+}
+
+// Hilo de mensajes (30 Hz): refleja en el DAW los parámetros movidos por CC.
+void S2TProcessor::flushCc()
+{
+    for (int i = 0; i < InnerHost::kMaxParams; ++i)
+        if (ccDirty[(size_t) i].exchange (false))
+            if (auto* s = dynamic_cast<Slot*> (getParameters()[i])) s->setFromInner (ccVal[(size_t) i].load());
 }
 
 void S2TProcessor::stopRecordingAndFinalize (std::function<void (const juce::File&, const juce::String&)> done)
@@ -145,6 +225,7 @@ juce::AudioProcessorEditor* S2TProcessor::createEditor() { return new S2TEditor 
 void S2TProcessor::loadPlugin (const juce::File& f, std::function<void (const juce::String&)> done)
 {
     lastError = {};
+    clearAllCc(); // las asignaciones pertenecen al instrumento
     host.load (f, [this, alive = aliveToken, done] (const juce::String& err)
     {
         if (! *alive) return;
@@ -241,6 +322,12 @@ void S2TProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("mvol", (double) recorder.volume.load());
     xml.setAttribute ("countin", recorder.countIn.load());
     xml.setAttribute ("sync", recorder.syncDaw.load());
+    for (int i = 0; i < 128; ++i)
+        if (const int sl = ccSlot[(size_t) i].load(); sl >= 0)
+        {
+            auto* m = xml.createNewChildElement ("CC");
+            m->setAttribute ("cc", i); m->setAttribute ("slot", sl);
+        }
     copyXmlToBinary (xml, dest);
 }
 
@@ -256,6 +343,11 @@ void S2TProcessor::setStateInformation (const void* data, int size)
     recorder.volume = (float) xml->getDoubleAttribute ("mvol", 0.6);
     recorder.countIn = xml->getBoolAttribute ("countin", false);
     recorder.syncDaw = xml->getBoolAttribute ("sync", false);
+    for (auto& c : ccSlot) c = -1;
+    for (auto* m : xml->getChildWithTagNameIterator ("CC"))
+        if (juce::isPositiveAndBelow (m->getIntAttribute ("cc", -1), 128) && juce::isPositiveAndBelow (m->getIntAttribute ("slot", -1), InnerHost::kMaxParams))
+            ccSlot[(size_t) m->getIntAttribute ("cc")] = (int16_t) m->getIntAttribute ("slot");
+    ++ccVersion;
     wantedPath = xml->getStringAttribute ("path");
     wantedChunk.reset();
     wantedChunk.fromBase64Encoding (xml->getStringAttribute ("chunk"));

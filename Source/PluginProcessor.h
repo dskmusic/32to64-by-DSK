@@ -8,6 +8,7 @@ class S2TProcessor : public juce::AudioProcessor,
 {
 public:
     S2TProcessor();
+    static BusesProperties makeBuses();
     ~S2TProcessor() override;
 
     // --- AudioProcessor ---
@@ -50,7 +51,17 @@ public:
     // Para la grabación; `done(archivo, error)` se llama en el hilo de mensajes (tras convertir a MP3 si procede).
     void stopRecordingAndFinalize (std::function<void (const juce::File&, const juce::String&)> done);
 
+    // ---- Asignación de controles MIDI (CC) a parámetros del instrumento cargado ----
+    // Un CC (cualquier canal) mueve un parámetro; el CC asignado no llega al instrumento. Modo "aprender": el siguiente CC recibido se asigna.
+    void startCcLearn (int slot) noexcept   { learnSlot = slot; }
+    void cancelCcLearn() noexcept           { learnSlot = -1; }
+    int getCcLearn() const noexcept         { return learnSlot.load(); }
+    int getCcForSlot (int slot) const noexcept { for (int i = 0; i < 128; ++i) if (ccSlot[(size_t) i].load() == slot) return i; return -1; }
+    void clearCcForSlot (int slot) noexcept { for (auto& c : ccSlot) if (c.load() == slot) c = -1; ++ccVersion; }
+    void clearAllCc() noexcept              { for (auto& c : ccSlot) c = -1; learnSlot = -1; ++ccVersion; }
+    uint32_t getCcVersion() const noexcept  { return ccVersion.load(); } // cambia al asignar/quitar (la ventana se refresca)
     InnerHost host;
+    void markProjectDirty() { updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); } // tras cambiar de preset desde nuestra interfaz
 
 private:
     void applyHold (juce::MidiBuffer& midi);
@@ -59,9 +70,18 @@ private:
     bool held[16][128] {};
     int heldCount = 0;
     juce::MidiBuffer holdScratch;
+    void applyCc (juce::MidiBuffer& midi);
+    void flushCc();
+    std::array<std::atomic<int16_t>, 128> ccSlot;
+    std::atomic<int> learnSlot { -1 };
+    std::atomic<uint32_t> ccVersion { 0 };
+    std::array<std::atomic<float>, InnerHost::kMaxParams> ccVal;
+    std::array<std::atomic<bool>, InnerHost::kMaxParams> ccDirty;
+    juce::AudioBuffer<float> wide; // salida multicanal del host antes de repartirla por buses
+    int wideCap = 0;
 
     class Slot;
-    void timerCallback() override { host.poll(); }
+    void timerCallback() override { host.poll(); flushCc(); }
     void innerLoaded() override;
     void innerDied (const juce::String& why) override;
     void innerParamChanged (int slot, float v) override;

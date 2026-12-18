@@ -45,6 +45,11 @@ public:
         const auto icon = ImageFileFormat::loadFrom (BinaryData::icon_png, BinaryData::icon_pngSize);
         mainWindow->setTitleBarButtonsRequired (DocumentWindow::allButtons, false); // minimizar, maximizar, cerrar
         mainWindow->setVisible (true);
+        if (s2t::Config::get().winMax) // la ventana se cerró maximizada: se abre igual
+        {
+            s2t::Config::get().keepMaxUntilMs = Time::getMillisecondCounter() + 15000; // el instrumento recordado no la des-maximiza
+            mainWindow->setFullScreen (true);
+        }
         if (auto* peer = mainWindow->getPeer()) peer->setIcon (icon);
 
         // Un .vst3 / .dll / .zip pasado por línea de comandos (arrastrado sobre el exe, "Abrir con…") se carga al arrancar.
@@ -60,8 +65,18 @@ public:
         }
     }
 
+    // El botón de cerrar de la ventana llama a quit() sin pasar por systemRequestedQuit(): el estado de la ventana se guarda aquí.
+    void saveWindowState()
+    {
+        if (mainWindow == nullptr || mainWindow->getPeer() == nullptr) return;
+        auto& c = s2t::Config::get();
+        c.winMax = s2t::isHwndMaximised (mainWindow->getPeer()->getNativeHandle());
+        c.save();
+    }
+
     void shutdown() override
     {
+        saveWindowState();
         mainWindow = nullptr;
         appProperties.saveIfNeeded();
     }
@@ -69,7 +84,10 @@ public:
     void systemRequestedQuit() override
     {
         if (mainWindow != nullptr)
+        {
+            saveWindowState();
             mainWindow->pluginHolder->savePluginState();
+        }
 
         if (ModalComponentManager::getInstance()->cancelAllModalComponents())
             Timer::callAfterDelay (100, [] { if (auto* app = JUCEApplicationBase::getInstance()) app->systemRequestedQuit(); });

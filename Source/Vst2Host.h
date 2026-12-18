@@ -146,10 +146,22 @@ public:
     bool producesMidi() const override { return false; }
     bool hasEditor() const override { return (fx->flags & flagHasEditor) != 0; }
     juce::AudioProcessorEditor* createEditor() override;
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    int getNumPrograms() override { return juce::jmax (1, fx->numPrograms); }
+    int getCurrentProgram() override { return (int) dispatch (effGetProgram); }
+    void setCurrentProgram (int i) override
+    {
+        if (! juce::isPositiveAndBelow (i, fx->numPrograms)) return;
+        dispatch (effBeginSetProgram); dispatch (effSetProgram, 0, i); dispatch (effEndSetProgram);
+        for (auto* p : params) p->notify (p->getValue()); // los parámetros cambian con el preset
+    }
+    // Nombre del preset i SIN cambiar de preset (cambiarlo para leerlo borraría las ediciones). Vacío si el plugin no lo ofrece.
+    const juce::String getProgramName (int i) override
+    {
+        char buf[256] = {};
+        if (dispatch (effGetProgramNameIndexed, i, 0, buf) != 0) return juce::String::fromUTF8 (buf).trim();
+        return {};
+    }
+    int numVst2Outputs() const noexcept { return fx != nullptr ? fx->numOutputs : 0; }
     void changeProgramName (int, const juce::String&) override {}
 
     // Estado: chunk del plugin si lo soporta; si no, el valor de todos los parámetros.

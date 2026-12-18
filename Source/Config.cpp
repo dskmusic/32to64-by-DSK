@@ -226,6 +226,13 @@ void Config::load()
         mp3Kbps = xml->getIntAttribute ("kbps", 192);
         lang = xml->getStringAttribute ("lang", "auto");
         rememberLast = xml->getBoolAttribute ("remember", true);
+        winMax = xml->getBoolAttribute ("winmax", false);
+        checkUpdates = xml->getBoolAttribute ("updates", true);
+        lastUpdateCheck = xml->getStringAttribute ("lastcheck", "0").getLargeIntValue();
+        listFilter = juce::jlimit (0, 5, xml->getIntAttribute ("filter", 0));
+        hideDuplicates = xml->getBoolAttribute ("hidedups", false);
+        favorites.clear();
+        if (auto* fv = xml->getChildByName ("Favorites")) for (auto* e : fv->getChildIterator()) favorites.add (e->getStringAttribute ("path"));
         folders.clear(); excluded.clear();
         if (auto* f = xml->getChildByName ("Folders")) for (auto* e : f->getChildIterator()) folders.add (e->getStringAttribute ("path"));
         if (auto* x = xml->getChildByName ("Excluded")) for (auto* e : x->getChildIterator()) excluded.add (e->getStringAttribute ("path"));
@@ -262,6 +269,13 @@ void Config::save() const
     s.setAttribute ("kbps", mp3Kbps);
     s.setAttribute ("lang", lang);
     s.setAttribute ("remember", rememberLast);
+    s.setAttribute ("winmax", winMax);
+    s.setAttribute ("updates", checkUpdates);
+    s.setAttribute ("lastcheck", juce::String (lastUpdateCheck));
+    s.setAttribute ("filter", listFilter);
+    s.setAttribute ("hidedups", hideDuplicates);
+    auto* fv = s.createNewChildElement ("Favorites");
+    for (auto& d : favorites) fv->createNewChildElement ("F")->setAttribute ("path", d);
     auto* f = s.createNewChildElement ("Folders");
     for (auto& d : folders) f->createNewChildElement ("F")->setAttribute ("path", d);
     auto* x = s.createNewChildElement ("Excluded");
@@ -306,6 +320,25 @@ void Config::removePlugin (const juce::String& path)
     excluded.addIfNotAlreadyThere (path);
     save();
     sendChangeMessage();
+}
+
+void Config::setFavorite (const juce::String& path, bool on)
+{
+    if (on) favorites.addIfNotAlreadyThere (path); else favorites.removeString (path);
+    save();
+    sendChangeMessage();
+}
+
+bool Config::isNewerVersion (const juce::String& a, const juce::String& b)
+{
+    auto parts = [] (juce::String v) { return juce::StringArray::fromTokens (v.trimCharactersAtStart ("vV").upToFirstOccurrenceOf ("-", false, false), ".", {}); };
+    const auto pa = parts (a), pb = parts (b);
+    for (int i = 0; i < juce::jmax (pa.size(), pb.size()); ++i)
+    {
+        const int x = i < pa.size() ? pa[i].getIntValue() : 0, y = i < pb.size() ? pb[i].getIntValue() : 0;
+        if (x != y) return x > y;
+    }
+    return false;
 }
 
 void Config::restoreExcluded()

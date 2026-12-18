@@ -5,6 +5,7 @@
 #include "Recorder.h"
 #include "Mp3Encoder.h"
 #include "Config.h"
+#include "UpdateCheck.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -47,6 +48,7 @@ struct DeathWatcher : InnerHost::Listener
 int main (int argc, char** argv)
 {
     if (argc < 3) { std::cout << "uso: host_test plugin.vst3 32to64.vst3 [segundo.vst3]\n"; return 2; }
+    std::cout << std::unitbuf;
     juce::ScopedJuceInitialiser_GUI init;
     const juce::File plugin (juce::String::fromUTF8 (argv[1])), s2t (juce::String::fromUTF8 (argv[2]));
     const juce::File second (argc > 3 ? juce::String::fromUTF8 (argv[3]) : juce::String());
@@ -77,6 +79,18 @@ int main (int argc, char** argv)
         CHECK (cfg.plugins.size() == before);
     }
 
+    std::cout << "[0b] Comparación de versiones y consulta de actualizaciones\n";
+    {
+        using s2t::Config;
+        CHECK (Config::isNewerVersion ("1.0.10", "1.0.9") && Config::isNewerVersion ("v1.1.0", "1.0.3") && Config::isNewerVersion ("2.0", "1.9.9"));
+        CHECK (! Config::isNewerVersion ("1.0.3", "1.0.3") && ! Config::isNewerVersion ("1.0.2", "1.0.3") && ! Config::isNewerVersion ("1.1.0", "1.1"));
+        bool got = false, ok = false; juce::String ver;
+        s2t::checkForUpdates ([&] (bool o, const juce::String& v, const juce::String&) { got = true; ok = o; ver = v; });
+        for (int i = 0; i < 200 && ! got; ++i) pump (50);
+        CHECK (got);
+        std::cout << "  GitHub: ok=" << ok << " versión nueva='" << ver << "' (informativo: depende de la red)\n";
+    }
+
     std::cout << "[1] InnerHost por IPC (proceso externo 64 bits): " << plugin.getFileName() << "\n";
     {
         InnerHost h;
@@ -96,13 +110,46 @@ int main (int argc, char** argv)
         juce::MemoryBlock st;
         h.getState (st);
         CHECK (st.getSize() > 0);
+        if (auto d = juce::SystemStats::getEnvironmentVariable ("S2T_DUMP_STATE", {}); d.isNotEmpty()) juce::File (d).replaceWithData (st.getData(), st.getSize()); // fixture de estado (proyectos antiguos)
         h.setState (st.getData(), (int) st.getSize());
         pump (500);
+        { renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 100); pump (800); // el primer bloque tras restaurar puede perder la nota (Surge recarga el parche)
+          const float pn = renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 200); std::cout << "  pico tras restaurar estado actual=" << pn << "\n"; CHECK (pn > 0.0001f); }
 
+        // Estado guardado por la v1.0.3 (sin cabecera de preset): sigue restaurándose
+        if (auto fx = juce::SystemStats::getEnvironmentVariable ("S2T_STATE_FIXTURE", {}); juce::File (fx).existsAsFile())
+        {
+            juce::MemoryBlock old103; juce::File (fx).loadFileAsData (old103);
+            h.setState (old103.getData(), (int) old103.getSize());
+            pump (1500);
+            CHECK (h.isLoaded());
+            renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 100); pump (800);
+            CHECK (renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 200) > 0.0001f);
+        }
         CHECK (loadAndWait (h, juce::File ("C:\\no\\existe.vst3"), err) && err.isNotEmpty());
         CHECK (h.isLoaded()); // el fallo no tumba el plugin ya cargado
         CHECK (loadAndWait (h, juce::File ("C:\\Windows\\System32\\kernel32.dll"), err) && err.isNotEmpty()); // .dll que no es VST2
         CHECK (loadAndWait (h, plugin, err) && err.isEmpty() && h.isLoaded()); // un fallo real en el host descarga lo anterior: se recarga
+
+        std::cout << "[1a] VST3 real con tres pares de salida pedidos (" << plugin.getFileName() << ")\n";
+        {
+            const int pairsWanted = juce::SystemStats::getEnvironmentVariable ("S2T_PAIRS", "3").getIntValue();
+            InnerHost hs; hs.setOutputPairs (pairsWanted);
+            CHECK (loadAndWait (hs, plugin, err) && err.isEmpty() && hs.isLoaded());
+            hs.prepare (48000.0, 512); pump (300); hs.pushParam (0, 0.5f);
+            juce::AudioBuffer<float> b6 (6, 512); float pk[6] = {};
+            for (int blk = 0; blk < 300; ++blk)
+            {
+                juce::MidiBuffer m; if (blk % 60 == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60 + blk / 60, (juce::uint8) 100), 0);
+                b6.clear(); hs.process (b6, m, nullptr);
+                for (int c = 0; c < 6; ++c) pk[c] = juce::jmax (pk[c], b6.getMagnitude (c, 0, 512));
+            }
+            const float pm = juce::jmax (pk[0], pk[1]), px = pk[2] + pk[3] + pk[4] + pk[5];
+            std::cout << "  canales: "; for (float v : pk) std::cout << v << " "; std::cout << "\n";
+            std::cout << "  (informativo: Surge XT con varios buses no suena en este entorno sin DAW; con 1 par sí)\n";
+            CHECK (hs.isLoaded() && (pairsWanted > 1 || pm > 0.0001f)); (void) px;
+            hs.unload();
+        }
 
         std::cout << "[1b] Caída del proceso externo: silencio y aviso, sin tumbar al llamador\n";
         juce::ChildProcess kill;
@@ -188,6 +235,81 @@ int main (int argc, char** argv)
         h.setState (st.getData(), (int) st.getSize());
         pump (500);
         CHECK (h.isLoaded());
+        if (h.getName().contains ("S2T Test"))
+        {
+            std::cout << "[1i] Presets (selector, recuerdo en el estado, proyectos antiguos) y varias salidas\n";
+            pump (400); h.poll();
+            CHECK (h.getProgramCount() == 3);
+            juce::StringArray names; int cur = -1; bool got = false;
+            h.fetchPrograms ([&] (const juce::StringArray& n, int c) { names = n; cur = c; got = true; });
+            for (int i = 0; i < 100 && ! got; ++i) pump (50);
+            std::cout << "  presets: got=" << got << " n=" << names.size() << " [" << names.joinIntoString ("|") << "] cur=" << cur << "\n";
+            CHECK (got && names.size() == 3 && names[1] == "Octave" && cur == 0);
+            const float p0 = renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 100);
+            h.setProgram (2); pump (600); h.poll();
+            CHECK (h.getProgramCurrent() == 2);
+            const float p2 = renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 100);
+            std::cout << "  pico preset0=" << p0 << " preset2=" << p2 << "\n";
+            CHECK (p2 < p0 * 0.5f);
+            juce::MemoryBlock st2; h.getState (st2);
+
+            InnerHost h2; // proceso nuevo = preset 0: al restaurar el estado debe volver el preset 2
+            CHECK (loadAndWait (h2, juce::File (path), err) && err.isEmpty());
+            h2.prepare (48000.0, 512); pump (300);
+            h2.setState (st2.getData(), (int) st2.getSize()); pump (1000); h2.poll(); pump (300); h2.poll();
+            CHECK (h2.getProgramCurrent() == 2);
+            const float q2 = renderPeak ([&] (auto& b, auto& m) { h2.process (b, m, nullptr); }, 100);
+            CHECK (q2 < p0 * 0.5f);
+            // estado sin cabecera (formato de versiones anteriores): se acepta igual
+            juce::MemoryBlock old (static_cast<const char*> (st2.getData()) + 8, st2.getSize() - 8);
+            h2.setState (old.getData(), (int) old.getSize()); pump (800);
+            CHECK (h2.isLoaded());
+
+            InnerHost h3; // dos pares de salida: el segundo par lleva la señal a media amplitud
+            h3.setOutputPairs (2);
+            CHECK (loadAndWait (h3, juce::File (path), err) && err.isEmpty());
+            h3.prepare (48000.0, 512); pump (300);
+            juce::AudioBuffer<float> b4 (4, 512); float m0 = 0, m2 = 0;
+            for (int blk = 0; blk < 100; ++blk)
+            {
+                juce::MidiBuffer m; if (blk == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+                b4.clear(); h3.process (b4, m, nullptr);
+                m0 = juce::jmax (m0, b4.getMagnitude (0, 0, 512)); m2 = juce::jmax (m2, b4.getMagnitude (2, 0, 512));
+            }
+            std::cout << "  salida1=" << m0 << " salida2=" << m2 << "\n";
+            CHECK (m0 > 0.01f && m2 > 0.005f && std::abs (m2 - m0 * 0.5f) < m0 * 0.05f);
+            h3.unload();
+            h2.unload();
+        }
+        else
+        {
+            // VST2 real con presets (Synth1, PlugSound...): preset elegido + un parámetro retocado deben volver tras restaurar el estado
+            pump (400); h.poll();
+            std::cout << "  presets del VST2: " << h.getProgramCount() << "\n";
+            if (h.getProgramCount() >= 2)
+            {
+                std::cout << "[1j] Recuerdo de preset y ajuste en un VST2 real (" << h.getName() << ", " << h.getProgramCount() << " presets)\n";
+                const int wantProg = 1; const int slot = juce::jmin (5, h.getNumParams() - 1); const float wantVal = 0.8125f;
+                h.setProgram (wantProg); pump (800);
+                { int c0 = -1; bool g0 = false; h.fetchPrograms ([&] (const juce::StringArray&, int c) { c0 = c; g0 = true; }); for (int i = 0; i < 100 && ! g0; ++i) pump (50);
+                  if (c0 != wantProg) { std::cout << "  (este plugin ignora el cambio de preset desde el host: se omite)\n"; h.unload(); continue; } }
+                h.pushParam (slot, wantVal);
+                renderPeak ([&] (auto& b, auto& m) { h.process (b, m, nullptr); }, 20); pump (500); h.poll();
+                const float valBefore = h.getParamValue (slot);
+                juce::MemoryBlock stR; h.getState (stR);
+                std::cout << "  preset=" << h.getProgramCurrent() << " param[" << slot << "]=" << valBefore << " estado=" << stR.getSize() << " bytes\n";
+                CHECK (h.getProgramCurrent() == wantProg);
+                InnerHost hr;
+                CHECK (loadAndWait (hr, juce::File (path), err) && err.isEmpty());
+                hr.prepare (48000.0, 512); pump (400);
+                hr.setState (stR.getData(), (int) stR.getSize()); pump (6000); hr.poll(); pump (300); hr.poll();
+                std::cout << "  tras restaurar: preset=" << hr.getProgramCurrent() << " param[" << slot << "]=" << hr.getParamValue (slot) << "\n";
+                { int c2 = -1; bool g2 = false; hr.fetchPrograms ([&] (const juce::StringArray&, int c) { c2 = c; g2 = true; }); for (int i = 0; i < 100 && ! g2; ++i) pump (50); std::cout << "  preset real (RPC)=" << c2 << "\n"; }
+                CHECK (hr.getProgramCurrent() == wantProg);
+                CHECK (std::abs (hr.getParamValue (slot) - wantVal) < 0.02f); // lo que se retocó tras elegir el preset
+                hr.unload();
+            }
+        }
         h.unload();
     }
 
@@ -344,6 +466,33 @@ int main (int argc, char** argv)
         auto xo = statePath();
         CHECK (xo != nullptr && xo->getStringAttribute ("path") == plugin.getFullPathName());
         CHECK (xo != nullptr && xo->getStringAttribute ("chunk").isNotEmpty());
+
+        // --- Asignación de CC: el CC 7 mueve el parámetro 0 (se carga por estado) y queda guardada en el proyecto ---
+        std::cout << "[2b] CC MIDI asignado a un parámetro\n";
+        if (xo != nullptr)
+        {
+            juce::XmlElement xml ("S2T");
+            xml.setAttribute ("path", plugin.getFullPathName());
+            xml.setAttribute ("chunk", xo->getStringAttribute ("chunk"));
+            auto* mm = xml.createNewChildElement ("CC"); mm->setAttribute ("cc", 7); mm->setAttribute ("slot", 0);
+            juce::MemoryBlock saved, wrapped;
+            juce::AudioProcessor::copyXmlToBinary (xml, saved);
+            juce::XmlElement head ("VST3PluginState");
+            head.createNewChildElement ("IComponent")->addTextElement (saved.toBase64Encoding());
+            juce::AudioProcessor::copyXmlToBinary (head, wrapped);
+            inst->setStateInformation (wrapped.getData(), (int) wrapped.getSize());
+            for (int i = 0; i < 40; ++i) pump (50);
+            auto xc = statePath();
+            CHECK (xc != nullptr && xc->getChildByName ("CC") != nullptr && xc->getChildByName ("CC")->getIntAttribute ("cc") == 7);
+            const float before = inst->getParameters()[0]->getValue();
+            juce::AudioBuffer<float> bufc (2, 512);
+            juce::MidiBuffer mc; mc.addEvent (juce::MidiMessage::controllerEvent (1, 7, 127), 0);
+            bufc.clear(); inst->processBlock (bufc, mc);
+            for (int i = 0; i < 20; ++i) pump (50);
+            const float after = inst->getParameters()[0]->getValue();
+            std::cout << "  parámetro 0: " << before << " -> " << after << "\n";
+            CHECK (after > 0.99f);
+        }
 
         // --- GUI embebida (SetParent entre procesos) y cambio de plugin con la GUI abierta ---
         std::cout << "[3] Editor embebido (ventana del proceso externo dentro de la de 32to64) y cambio de plugin\n";

@@ -55,7 +55,8 @@ public:
     {
         const int n = juce::jlimit (0, kMaxBlock, sh->numSamples);
         const juce::SpinLock::ScopedTryLockType sl (lock);
-        auto silence = [&] { for (auto& c : sh->audio) std::fill (c, c + n, 0.0f); };
+        const int oc = juce::jlimit (2, kMaxChannels, sh->outChannels);
+        auto silence = [&] { for (int c = 0; c < oc; ++c) std::fill (sh->audio[c], sh->audio[c] + n, 0.0f); };
 
         if (! sl.isLocked() || inner == nullptr || n > scratchCapacity) { silence(); return; }
 
@@ -79,10 +80,12 @@ public:
         inner->setPlayHead (&playHead);
         inner->processBlock (scratch, midi);
 
-        for (int ch2 = 0; ch2 < 2; ++ch2)
+        for (int c = 0; c < oc; ++c)
         {
-            if (innerOut <= 0) { std::fill (sh->audio[ch2], sh->audio[ch2] + n, 0.0f); continue; }
-            std::memcpy (sh->audio[ch2], scratch.getReadPointer (juce::jmin (ch2, innerOut - 1)), sizeof (float) * (size_t) n);
+            // mono -> estéreo (duplica); canales que el plugin no tiene -> silencio
+            const int src = innerOut == 1 ? 0 : c;
+            if (innerOut <= 0 || src >= innerOut) { std::fill (sh->audio[c], sh->audio[c] + n, 0.0f); continue; }
+            std::memcpy (sh->audio[c], scratch.getReadPointer (src), sizeof (float) * (size_t) n);
         }
     }
 
@@ -98,6 +101,8 @@ public:
             case CmdSetState:   doSetState(); break;
             case CmdShowEditor: doShowEditor(); break;
             case CmdHideEditor: hideEditor(); reply (0); break;
+            case CmdGetPrograms: doGetPrograms(); break;
+            case CmdSetProgram:  doSetProgram ((int) sh->arg0); break;
             case CmdQuit:       reply (0); juce::JUCEApplicationBase::quit(); break;
             default:            reply (99, "comando desconocido"); break;
         }
@@ -151,15 +156,8 @@ private:
 
     void finishLoad (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& name)
     {
-        // Solo buses principales: salida estéreo y sin auxiliares (si el plugin lo admite).
-        auto layout = instance->getBusesLayout();
-        if (instance->getBusCount (false) > 0) layout.getChannelSet (false, 0) = juce::AudioChannelSet::stereo();
-        auto mainOnly = layout;
-        for (int i = 1; i < instance->getBusCount (false); ++i) mainOnly.getChannelSet (false, i) = juce::AudioChannelSet::disabled();
-        for (int i = 1; i < instance->getBusCount (true); ++i)  mainOnly.getChannelSet (true, i)  = juce::AudioChannelSet::disabled();
-        if (! instance->setBusesLayout (mainOnly)) instance->setBusesLayout (layout);
-
-        const int nIn = instance->getTotalNumInputChannels(), nOut = instance->getTotalNumOutputChannels();
+        const int nIn = instance->getTotalNumInputChannels();
+        const int nOut = configureOutputs (*instance);
         instance->setPlayConfigDetails (nIn, nOut, sampleRate, blockSize);
         instance->prepareToPlay (sampleRate, blockSize);
 
@@ -199,6 +197,7 @@ private:
         sampleRate = sr; blockSize = juce::jmax (1, bs);
         const juce::SpinLock::ScopedLockType sl (lock);
         if (inner == nullptr) return;
+        innerOut = configureOutputs (*inner); // el llamador pudo activar/desactivar salidas
         inner->setPlayConfigDetails (inner->getTotalNumInputChannels(), innerOut, sr, blockSize);
         inner->prepareToPlay (sr, blockSize);
         scratchCapacity = blockSize;
@@ -206,14 +205,21 @@ private:
         sh->latency = inner->getLatencySamples();
     }
 
+    // Estado = [cabecera 'S2P1' + índice de preset] + estado del plugin. Sin cabecera = proyectos de versiones anteriores.
+    static constexpr uint32_t kProgMagic = 0x31503253;
+
     void doGetState()
     {
         if (inner == nullptr) return reply (1, "sin plugin");
         juce::MemoryBlock mb;
         inner->getStateInformation (mb);
-        if (mb.getSize() > (size_t) kPayload - 1) return reply (2, "estado demasiado grande");
-        std::memcpy (sh->payload, mb.getData(), mb.getSize());
-        sh->payloadSize = (uint32_t) mb.getSize();
+        if (mb.getSize() + 8 > (size_t) kPayload - 1) return reply (2, "estado demasiado grande");
+        const uint32_t magic = kProgMagic;
+        const int32_t prog = inner->getNumPrograms() > 0 ? inner->getCurrentProgram() : 0;
+        std::memcpy (sh->payload, &magic, 4);
+        std::memcpy (sh->payload + 4, &prog, 4);
+        std::memcpy (sh->payload + 8, mb.getData(), mb.getSize());
+        sh->payloadSize = (uint32_t) (mb.getSize() + 8);
         sh->result = 0; sh->arg0 = sh->arg1 = 0;
         SetEvent (ch.ctlDone);
     }
@@ -221,9 +227,73 @@ private:
     void doSetState()
     {
         if (inner == nullptr) return reply (1, "sin plugin");
-        inner->setStateInformation (sh->payload, (int) sh->payloadSize);
+        const char* blob = sh->payload; int size = (int) sh->payloadSize; int prog = -1;
+        uint32_t magic = 0;
+        if (size >= 8) std::memcpy (&magic, blob, 4);
+        if (magic == kProgMagic) { std::memcpy (&prog, blob + 4, 4); blob += 8; size -= 8; }
+
+        // Orden según el formato: VST2 con chunk = chunk y luego preset; el resto = preset y luego estado.
+        const bool vst2 = dynamic_cast<s2t::vst2::Instance*> (inner.get()) != nullptr;
+        const bool vst2Chunk = vst2 && size >= 5 && blob[4] == 1;
+        auto applyProgram = [&]
+        {
+            if (prog >= 0 && prog < inner->getNumPrograms() && inner->getCurrentProgram() != prog) inner->setCurrentProgram (prog);
+        };
+        if (! vst2Chunk) applyProgram();
+        if (size > 0) inner->setStateInformation (blob, size);
+        if (vst2Chunk) applyProgram();
         sh->latency = inner->getLatencySamples();
+        publishPrograms();
         reply (0);
+    }
+
+    void doGetPrograms()
+    {
+        if (inner == nullptr) return reply (1, "sin plugin");
+        juce::String names;
+        const int n = juce::jmin (inner->getNumPrograms(), kMaxPrograms);
+        for (int i = 0; i < n; ++i) names << (i > 0 ? "\n" : "") << inner->getProgramName (i).replaceCharacters ("\n\r", "  ");
+        reply (0, names, inner->getCurrentProgram());
+    }
+
+    void doSetProgram (int i)
+    {
+        if (inner == nullptr || ! juce::isPositiveAndBelow (i, inner->getNumPrograms())) return reply (1, "preset no válido");
+        inner->setCurrentProgram (i);
+        sh->latency = inner->getLatencySamples();
+        publishPrograms();
+        reply (0);
+    }
+
+public:
+    void publishPrograms() // hilo de mensajes (~10 Hz)
+    {
+        if (sh == nullptr) return;
+        sh->programCount = inner != nullptr ? inner->getNumPrograms() : 0;
+        sh->programCurrent = inner != nullptr ? inner->getCurrentProgram() : 0;
+    }
+private:
+    // Activa tantas salidas estéreo como se pidan (hasta lo que admita el plugin). Devuelve el nº de canales de salida.
+    int configureOutputs (juce::AudioPluginInstance& inst)
+    {
+        const int pairs = juce::jlimit (1, kMaxChannels / 2, sh->outPairs.load());
+        if (auto* v2 = dynamic_cast<s2t::vst2::Instance*> (&inst))
+            return juce::jlimit (1, kMaxChannels, juce::jmin (v2->numVst2Outputs(), 2 * pairs));
+
+        const auto stereo = juce::AudioChannelSet::stereo(), off = juce::AudioChannelSet::disabled();
+        const auto original = inst.getBusesLayout();
+        auto tryLayout = [&] (int wantPairs, bool oneBigBus)
+        {
+            auto l = original;
+            for (int i = 0; i < inst.getBusCount (false); ++i)
+                l.getChannelSet (false, i) = (i == 0 && oneBigBus) ? juce::AudioChannelSet::discreteChannels (2 * wantPairs)
+                                           : (i < (oneBigBus ? 1 : wantPairs) ? stereo : off);
+            for (int i = 1; i < inst.getBusCount (true); ++i) l.getChannelSet (true, i) = off;
+            return l == inst.getBusesLayout() || inst.setBusesLayout (l); // si ya está así no se toca: reaplicarlo desactiva buses en algunos plugins
+        };
+        if (! (tryLayout (pairs, false) || (pairs > 1 && inst.getBusCount (false) == 1 && tryLayout (pairs, true)) || tryLayout (1, false)))
+            inst.setBusesLayout (original);
+        return juce::jlimit (1, kMaxChannels, inst.getTotalNumOutputChannels());
     }
 
     void doShowEditor()
@@ -271,7 +341,7 @@ private:
             old = std::move (inner);
             params.clear();
         }
-        if (sh != nullptr) sh->numParamsLoaded = 0;
+        if (sh != nullptr) { sh->numParamsLoaded = 0; sh->programCount = 0; sh->programCurrent = 0; }
         if (old != nullptr) old->releaseResources();
     }
 
@@ -371,7 +441,7 @@ public:
     }
 
 private:
-    void timerCallback() override { if (core.sh != nullptr) ++core.sh->heartbeat; } // "el hilo de mensajes está vivo"
+    void timerCallback() override { if (core.sh != nullptr) { ++core.sh->heartbeat; core.publishPrograms(); } } // "el hilo de mensajes está vivo"
 
     Core core;
     std::unique_ptr<AudioThread> audio;

@@ -209,6 +209,32 @@ public:
         b ("«Mantener teclas»: las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o MIDI). «Soltar todo» las apaga.",
            "“Hold keys”: notes keep sounding until pressed again (mouse, PC keyboard or MIDI). “Release all” stops them.");
 
+        h ("Presets", "Presets");
+        b ("Si el instrumento tiene presets, aparece un selector (◀ nombre ▶) junto a la franja de estado. Funciona aunque el plugin no traiga su propio selector.",
+           "If the instrument has presets, a selector (◀ name ▶) appears next to the status strip. It works even if the plugin has no selector of its own.");
+        b ("El preset elegido se guarda dentro del proyecto del DAW (y en el standalone) junto con el estado del instrumento: al reabrir vuelve el mismo sonido.",
+           "The chosen preset is saved inside the DAW project (and in the standalone) together with the instrument state: reopening brings back the same sound.");
+
+        h ("Lista: favoritos, filtros y duplicados", "List: favorites, filters and duplicates");
+        b ("Clic derecho ▸ Añadir a favoritos ★: los favoritos salen primero. El desplegable filtra por favoritos, 32/64 bits o VST2/VST3.",
+           "Right-click ▸ Add to favorites ★: favorites come first. The drop-down filters by favorites, 32/64-bit or VST2/VST3.");
+        b ("Instrumentos ▸ Ocultar duplicados deja solo uno de cada nombre (prefiere 64 bits y VST3). Los favoritos siempre se ven.",
+           "Instruments ▸ Hide duplicates keeps only one of each name (prefers 64-bit and VST3). Favorites are always shown.");
+
+        h ("Varias salidas de audio", "Multiple audio outputs");
+        b ("El plugin VST3 ofrece hasta 8 salidas estéreo. Por defecto solo está activa la principal; actívalas desde el DAW (según el DAW: «salidas» o «buses» del plugin). Si el instrumento tiene varias salidas, cada una llega a su par.",
+           "The VST3 plugin offers up to 8 stereo outputs. Only the main one is active by default; enable the others from your DAW (depending on the DAW: the plugin's “outputs” or “buses”). If the instrument has several outputs, each one reaches its own pair.");
+
+        h ("Controles MIDI (CC)", "MIDI controls (CC)");
+        b ("Teclado ▸ Controles MIDI (CC)… muestra los parámetros del instrumento. Elige uno, pulsa «Aprender» y mueve un mando de tu controlador: ese CC controlará el parámetro.",
+           "Keyboard ▸ MIDI controls (CC)… lists the instrument's parameters. Pick one, press “Learn” and move a knob on your controller: that CC will control the parameter.");
+        b ("Las asignaciones se guardan con el proyecto. Un CC asignado ya no llega al instrumento.",
+           "Assignments are saved with the project. An assigned CC no longer reaches the instrument.");
+
+        h ("Actualizaciones", "Updates");
+        b ("Una vez al día, como máximo, 32to64 consulta en GitHub si hay una versión nueva y lo muestra con un botón discreto. Solo se hace una petición anónima a GitHub; no se envía ningún dato tuyo. Ayuda ▸ Buscar actualizaciones automáticamente lo activa o desactiva.",
+           "At most once a day, 32to64 asks GitHub whether a newer version exists and shows a discreet button. Only an anonymous request is made to GitHub; none of your data is sent. Help ▸ Check for updates automatically switches it on or off.");
+
         h ("Grabar y metrónomo", "Recording and metronome");
         b ("● Grabar graba SOLO el sonido del instrumento, en WAV de 24 bits o MP3. El metrónomo nunca entra en la grabación.",
            "● Record captures ONLY the instrument sound, as 24-bit WAV or MP3. The metronome never enters the recording.");
@@ -218,6 +244,8 @@ public:
            "Metronome: switch it on, set tempo, time signature, volume and a one-bar count-in. In the plugin it can follow the DAW tempo.");
 
         h ("Ventana del instrumento", "Instrument window");
+        b ("Standalone: la ventana se adapta al tamaño de cada instrumento al cargarlo (si es enorme se maximiza) y recuerda si la cerraste maximizada.",
+           "Standalone: the window adapts to each instrument's size when it loads (huge ones are maximised) and remembers if you closed it maximised.");
         b ("Si la interfaz del instrumento no se puede redimensionar, se muestra centrada arriba, sin tapar el teclado.",
            "If the instrument's interface cannot be resized it is shown centred at the top, never covering the keyboard.");
         b ("Ver ▸ Instrumento en ventana separada saca su interfaz a su propia ventana; ciérrala para volver.",
