@@ -11,6 +11,8 @@ Un instrumento VST2 de 32 bits (Synth1) funcionando dentro de 32to64:
 
 ![VST2 32-bit](docs/screenshots/vst2_32bit.png)
 
+**Cómo funciona:** añades un solo plugin (32to64) a tu DAW y eliges cualquier instrumento de su lista con buscador - de 32 o 64 bits, VST2 o VST3 - y se carga al momento. Sin crear una copia puenteada por cada instrumento, sin archivos extra y sin reescanear nada en tu DAW.
+
 ## Características
 - Abre un `.vst3` o un `.dll` VST2 desde el menú o arrastrándolo; detecta 32/64 bits automáticamente por la cabecera del archivo.
 - Salida de audio, entrada MIDI, todos los parámetros expuestos al DAW (hasta 512), estado guardado en el proyecto del DAW y latencia informada.
