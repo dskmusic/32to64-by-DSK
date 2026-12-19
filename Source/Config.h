@@ -6,7 +6,7 @@
 namespace s2t
 {
 constexpr const char* kAppName = "32to64 by DSK";
-constexpr const char* kVersion = "1.1.2";
+constexpr const char* kVersion = "1.1.3";
 constexpr const char* kCompany = "DSK Music";
 
 // JUCE no refleja en isFullScreen() una ventana maximizada con el botón del sistema: se pregunta a Windows (PluginEditor.cpp).

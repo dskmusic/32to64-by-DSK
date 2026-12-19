@@ -51,9 +51,10 @@ static juce::TextLayout tipLayout (const juce::String& text)
 {
     juce::AttributedString s;
     s.setJustification (juce::Justification::topLeft);
-    s.append (text, juce::FontOptions (11.0f), juce::Colour (0xffb4b4c0));
+    s.setWordWrap (juce::AttributedString::byChar); // rutas largas sin espacios
+    s.append (text, juce::FontOptions (10.5f), juce::Colour (0xffb4b4c0));
     juce::TextLayout l;
-    l.createLayoutWithBalancedLineLengths (s, 420.0f);
+    l.createLayout (s, 230.0f); // más cuadrado y discreto: crece hacia abajo, no hacia la derecha
     return l;
 }
 

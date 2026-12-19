@@ -39,7 +39,7 @@ public:
         auto holder = std::make_unique<StandalonePluginHolder> (appProperties.getUserSettings(), false, String {}, nullptr,
                                                                 Array<StandalonePluginHolder::PluginInOuts>(),
                                                                 true /* autoOpenMidiDevices */);
-        mainWindow.reset (new StandaloneFilterWindow (getApplicationName(),
+        mainWindow.reset (new StandaloneFilterWindow (String ("32to64 by DSK"), // título completo; getApplicationName() sigue siendo el nombre interno (carpeta de ajustes)
                                                       LookAndFeel::getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
                                                       std::move (holder)));
         const auto icon = ImageFileFormat::loadFrom (BinaryData::icon_png, BinaryData::icon_pngSize);

@@ -562,6 +562,7 @@ S2TEditor::S2TEditor (S2TProcessor& p)
     : AudioProcessorEditor (p), proc (p), laf (Config::get().dark), menuBar (this), wasEnglish (Config::get().english())
 {
     setLookAndFeel (&laf);
+    tooltipWindow.setLookAndFeel (&laf); // la ventana del tooltip es de escritorio: no hereda el estilo del editor
 
     addAndMakeVisible (menuBar);
     transport = std::make_unique<TransportBar> (*this, proc, proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
@@ -623,6 +624,7 @@ S2TEditor::S2TEditor (S2TProcessor& p)
 S2TEditor::~S2TEditor()
 {
     stopTimer();
+    tooltipWindow.setLookAndFeel (nullptr);
     if (recDialog != nullptr) recDialog->exitModalState (0); // la ventana de grabaciones usa el procesador
     if (midiDialog != nullptr) midiDialog->exitModalState (0);
     Config::get().removeChangeListener (this);
@@ -675,7 +677,7 @@ void S2TEditor::paint (juce::Graphics& g)
     auto& l = getLookAndFeel();
     g.fillAll (l.findColour (juce::ResizableWindow::backgroundColourId));
 
-    if (! hasView || detached != nullptr)
+    if ((! hasView || detached != nullptr) && ! proc.host.isLoading()) // mientras carga solo se ve el indicador de carga
     {
         g.setColour (l.findColour (juce::Label::textColourId).withAlpha (0.65f));
         g.setFont (juce::FontOptions (18.0f));
@@ -754,6 +756,7 @@ void S2TEditor::updateLoading()
     }
     if (on == loadingShown) return;
     loadingShown = on;
+    repaint(); // oculta / muestra el texto de «Arrastra aquí…»
     loadBar.setVisible (on);
     loadLabel.setVisible (on);
 }
