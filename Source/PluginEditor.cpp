@@ -226,6 +226,7 @@ private:
         const bool fav = Config::get().isFavorite (path);
         juce::PopupMenu m;
         m.addItem (1, U ("Abrir"));
+        m.addItem (5, U ("Abrir carpeta del instrumento"));
         m.addItem (3, fav ? U ("Quitar de favoritos") : U ("Añadir a favoritos ★"));
         m.addItem (4, U ("Ocultar duplicados (prefiere 64 bits y VST3)"), true, Config::get().hideDuplicates);
         m.addSeparator();
@@ -236,6 +237,7 @@ private:
             if (r == 1) safe->openRow (row);
             if (r == 2) safe->askRemove();
             if (r == 3) Config::get().setFavorite (path, ! fav);
+            if (r == 5) { const juce::File f (path); if (f.exists()) f.revealToUser(); else f.getParentDirectory().startAsProcess(); }
             if (r == 4) { auto& c = Config::get(); c.hideDuplicates = ! c.hideDuplicates; c.save(); c.sendChangeMessage(); }
         });
     }

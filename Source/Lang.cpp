@@ -155,6 +155,7 @@ static const std::unordered_map<std::string, const char*>& table()
         { "Modificado: ", "Modified: " },
         { "Posibles duplicados:", "Possible duplicates:" },
         { "El proceso auxiliar es de otra versión de 32to64 (no se pudo conectar). Reinstala 32to64.", "The helper process belongs to another 32to64 version (could not connect). Reinstall 32to64." },
+        { "Abrir carpeta del instrumento", "Show instrument folder" },
         { "Todos", "All" },
         { "Favoritos ★", "Favorites ★" },
         { "Solo 64 bits", "64-bit only" },

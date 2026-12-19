@@ -151,6 +151,33 @@ int main (int argc, char** argv)
             hs.unload();
         }
 
+        if (const auto pv = juce::SystemStats::getEnvironmentVariable ("S2T_VST3_PRESETS", {}); pv.isNotEmpty())
+        {
+            std::cout << "[1k] Presets de un VST3 (" << pv << ")\n";
+            InnerHost hp; juce::String e2;
+            CHECK (loadAndWait (hp, juce::File (pv), e2) && e2.isEmpty() && hp.isLoaded());
+            hp.prepare (48000.0, 512); pump (1500); hp.poll();
+            int cnt = 0; juce::StringArray names; bool g = false;
+            hp.fetchPrograms ([&] (const juce::StringArray& n, int) { names = n; g = true; }); for (int i = 0; i < 100 && ! g; ++i) pump (50);
+            cnt = names.size(); std::cout << "  presets=" << cnt << " primero='" << (cnt ? names[0] : juce::String()) << "' sexto='" << (cnt > 5 ? names[5] : juce::String()) << "'\n";
+            CHECK (cnt >= 2 && names[0].isNotEmpty() && names[1] != names[0]);
+            const int want = juce::jmin (5, cnt - 1); const int slot = 3; const float wantVal = 0.8125f;
+            hp.setProgram (want); pump (1500);
+            hp.pushParam (slot, wantVal);
+            renderPeak ([&] (auto& b, auto& m) { hp.process (b, m, nullptr); }, 20); pump (800); hp.poll();
+            const float before = hp.getParamValue (slot);
+            juce::MemoryBlock st; hp.getState (st);
+            InnerHost hq; CHECK (loadAndWait (hq, juce::File (pv), e2) && e2.isEmpty());
+            hq.prepare (48000.0, 512); pump (400);
+            hq.setState (st.getData(), (int) st.getSize()); pump (3000);
+            // el cambio de programa en cola del lado JUCE llega con el siguiente bloque: se renderiza antes de comprobar
+            renderPeak ([&] (auto& b, auto& m) { hq.process (b, m, nullptr); }, 30); pump (1500); hq.poll();
+            std::cout << "  preset guardado=" << hp.getProgramCurrent() << " restaurado=" << hq.getProgramCurrent() << " param " << before << " -> " << hq.getParamValue (slot) << "\n";
+            CHECK (hp.getProgramCurrent() == want && hq.getProgramCurrent() == want);
+            CHECK (std::abs (hq.getParamValue (slot) - wantVal) < 0.02f); (void) before;
+            hp.unload(); hq.unload();
+        }
+
         std::cout << "[1b] Caída del proceso externo: silencio y aviso, sin tumbar al llamador\n";
         juce::ChildProcess kill;
         kill.start ("taskkill /F /IM 32to64Host64.exe");
