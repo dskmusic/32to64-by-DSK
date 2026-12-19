@@ -56,7 +56,14 @@ public:
         const int n = juce::jlimit (0, kMaxBlock, sh->numSamples);
         const juce::SpinLock::ScopedTryLockType sl (lock);
         const int oc = juce::jlimit (2, kMaxChannels, sh->outChannels);
-        auto silence = [&] { for (int c = 0; c < oc; ++c) std::fill (sh->audio[c], sh->audio[c] + n, 0.0f); };
+        // Instrumento: silencio. Efecto: la señal pasa seca (la entrada ya está en audio[0..ic)), nunca se silencia la pista.
+        auto silence = [&]
+        {
+            const int ic = juce::jlimit (0, 2, sh->inChannels);
+            for (int c = 0; c < oc; ++c)
+                if (ic == 0) std::fill (sh->audio[c], sh->audio[c] + n, 0.0f);
+                else if (c >= ic) std::memcpy (sh->audio[c], sh->audio[ic - 1], sizeof (float) * (size_t) n);
+        };
 
         if (! sl.isLocked() || inner == nullptr || n > scratchCapacity) { silence(); return; }
 
@@ -77,6 +84,7 @@ public:
 
         scratch.setSize (scratch.getNumChannels(), n, false, false, true); // no reserva: capacidad fijada en prepare
         scratch.clear();
+        feedInputs (n);
         inner->setPlayHead (&playHead);
         inner->processBlock (scratch, midi);
 
@@ -87,6 +95,22 @@ public:
             if (innerOut <= 0 || src >= innerOut) { std::fill (sh->audio[c], sh->audio[c] + n, 0.0f); continue; }
             std::memcpy (sh->audio[c], scratch.getReadPointer (src), sizeof (float) * (size_t) n);
         }
+    }
+
+    // Efecto: copia el audio de entrada (1..2 canales) a los canales de entrada del plugin. Mono -> (L+R)/2; mono de origen -> se duplica.
+    void feedInputs (int n)
+    {
+        const int ic = juce::jlimit (0, 2, sh->inChannels), pin = juce::jmin (innerIn, scratch.getNumChannels());
+        if (ic == 0 || pin <= 0) return;
+        if (pin == 1)
+        {
+            auto* d = scratch.getWritePointer (0);
+            if (ic == 1) std::memcpy (d, sh->audio[0], sizeof (float) * (size_t) n);
+            else for (int i = 0; i < n; ++i) d[i] = 0.5f * (sh->audio[0][i] + sh->audio[1][i]);
+            return;
+        }
+        for (int c = 0; c < juce::jmin (pin, 2); ++c)
+            std::memcpy (scratch.getWritePointer (c), sh->audio[juce::jmin (c, ic - 1)], sizeof (float) * (size_t) n);
     }
 
     // ---------- comandos (hilo de mensajes) ----------
@@ -133,6 +157,7 @@ private:
             auto v2 = s2t::vst2::Instance::load (file, sampleRate, blockSize, err);
             if (v2 == nullptr) return reply (1, juce::String::fromUTF8 ("Error al cargar el VST2: ") + err);
             const auto nm = v2->getName();
+            sh->pluginIsInstrument = v2->isSynth() ? 1 : 0;
             return finishLoad (std::move (v2), nm);
         }
         if (! file.hasFileExtension ("vst3"))
@@ -144,20 +169,22 @@ private:
             return reply (1, juce::String::fromUTF8 ("No se pudo leer el plugin (no contiene ningún VST3 válido)."));
 
         const juce::PluginDescription* chosen = descs[0];
-        for (auto* d : descs) if (d->isInstrument) { chosen = d; break; }
+        const bool wantFx = sh->fxMode.load() != 0;
+        for (auto* d : descs) if (d->isInstrument != wantFx) { chosen = d; break; } // modo efecto: prefiere la clase que no es instrumento
 
         formats.getFormat (0)->createPluginInstanceAsync (*chosen, sampleRate, blockSize,
-            [this, name = chosen->name] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
+            [this, name = chosen->name, isInst = chosen->isInstrument] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err)
             {
                 if (inst == nullptr) return reply (1, juce::String::fromUTF8 ("Error al cargar el plugin: ") + err);
+                sh->pluginIsInstrument = isInst ? 1 : 0;
                 finishLoad (std::move (inst), name);
             });
     }
 
     void finishLoad (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& name)
     {
-        const int nIn = instance->getTotalNumInputChannels();
         const int nOut = configureOutputs (*instance);
+        const int nIn = inputsOf (*instance);
         instance->setPlayConfigDetails (nIn, nOut, sampleRate, blockSize);
         instance->prepareToPlay (sampleRate, blockSize);
 
@@ -180,7 +207,7 @@ private:
 
         {
             const juce::SpinLock::ScopedLockType sl (lock);
-            innerOut = nOut;
+            innerIn = nIn; innerOut = nOut;
             scratchCapacity = blockSize;
             scratch.setSize (juce::jmax (nIn, nOut, 2), blockSize, false, true, false);
             params = std::move (ps);
@@ -198,10 +225,11 @@ private:
         const juce::SpinLock::ScopedLockType sl (lock);
         if (inner == nullptr) return;
         innerOut = configureOutputs (*inner); // el llamador pudo activar/desactivar salidas
-        inner->setPlayConfigDetails (inner->getTotalNumInputChannels(), innerOut, sr, blockSize);
+        innerIn = inputsOf (*inner);
+        inner->setPlayConfigDetails (innerIn, innerOut, sr, blockSize);
         inner->prepareToPlay (sr, blockSize);
         scratchCapacity = blockSize;
-        scratch.setSize (juce::jmax (inner->getTotalNumInputChannels(), innerOut, 2), blockSize, false, true, false);
+        scratch.setSize (juce::jmax (innerIn, innerOut, 2), blockSize, false, true, false);
         sh->latency = inner->getLatencySamples();
     }
 
@@ -273,6 +301,14 @@ public:
         sh->programCurrent = inner != nullptr ? inner->getCurrentProgram() : 0;
     }
 private:
+    // Canales de entrada que el plugin usa: en instrumento 0 (no se alimenta); en efecto, los de su bus principal (VST2: numInputs).
+    int inputsOf (juce::AudioPluginInstance& inst) const
+    {
+        if (sh->fxMode.load() == 0) return inst.getTotalNumInputChannels();
+        if (auto* v2 = dynamic_cast<s2t::vst2::Instance*> (&inst)) return juce::jlimit (0, 2, v2->numVst2Inputs());
+        return juce::jlimit (0, 2, inst.getMainBusNumInputChannels());
+    }
+
     // Activa tantas salidas estéreo como se pidan (hasta lo que admita el plugin). Devuelve el nº de canales de salida.
     int configureOutputs (juce::AudioPluginInstance& inst)
     {
@@ -289,6 +325,7 @@ private:
                 l.getChannelSet (false, i) = (i == 0 && oneBigBus) ? juce::AudioChannelSet::discreteChannels (2 * wantPairs)
                                            : (i < (oneBigBus ? 1 : wantPairs) ? stereo : off);
             for (int i = 1; i < inst.getBusCount (true); ++i) l.getChannelSet (true, i) = off;
+            if (sh->fxMode.load() != 0 && inst.getBusCount (true) > 0) l.getChannelSet (true, 0) = stereo; // efecto: entrada principal estéreo
             return l == inst.getBusesLayout() || inst.setBusesLayout (l); // si ya está así no se toca: reaplicarlo desactiva buses en algunos plugins
         };
         if (! (tryLayout (pairs, false) || (pairs > 1 && inst.getBusCount (false) == 1 && tryLayout (pairs, true)) || tryLayout (1, false)))
@@ -361,7 +398,7 @@ private:
     juce::AudioBuffer<float> scratch;
     juce::MidiBuffer midi;
     SharedPlayHead playHead;
-    int innerOut = 0, scratchCapacity = 0, blockSize = 512;
+    int innerIn = 0, innerOut = 0, scratchCapacity = 0, blockSize = 512;
     double sampleRate = 44100.0;
     std::atomic<bool> applying { false };
 };

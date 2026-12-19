@@ -18,7 +18,7 @@
 
 namespace s2t::ipc
 {
-constexpr uint32_t kMagic = 0x34365433;   // sube al cambiar el diseño de Shared: un host.exe antiguo falla limpio
+constexpr uint32_t kMagic = 0x34365434;   // sube al cambiar el diseño de Shared: un host.exe antiguo falla limpio
 constexpr int kMaxParams = 512;      // slots de parámetros expuestos al DAW
 constexpr int kMaxBlock  = 8192;     // muestras máximas por bloque
 constexpr int kMaxChannels = 16;     // canales de salida (8 pares estéreo)
@@ -42,6 +42,7 @@ struct Shared
     uint32_t reqSeq, doneSeq;
     int32_t numSamples, numMidi, numParams;
     int32_t outChannels;      // canales de salida que pide el llamador en este bloque (1..kMaxChannels)
+    int32_t inChannels;       // canales de entrada válidos al principio de audio[] (0 = instrumento: sin entrada; 1..2 = efecto)
     int32_t hasPlayhead, playing, tsNum, tsDen;
     double bpm, ppq;
     int64_t samplePos;
@@ -54,6 +55,7 @@ struct Shared
     std::atomic<int32_t> latency, numParamsLoaded, editorW, editorH, editorResizable;
     std::atomic<uint32_t> editorSerial, namesSerial;
     std::atomic<int32_t> programCount, programCurrent;   // presets del instrumento (los publica el host, ~10 Hz)
+    std::atomic<int32_t> fxMode, pluginIsInstrument;     // fxMode: lo fija el llamador antes de Load (1 = efecto); pluginIsInstrument: lo publica el host tras cargar (1/0)
     std::atomic<int32_t> outPairs;                       // pares estéreo de salida que se desean (lo fija el llamador antes de Load/Prepare)
     std::atomic<uint32_t> paramSerial[kMaxParams];
     std::atomic<float> paramValue[kMaxParams];

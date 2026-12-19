@@ -1,6 +1,6 @@
 ; Instalador de 32to64 by DSK. Compilar con ISCC.exe (ver build.ps1). Los binarios salen de ..\dist
 #define AppName "32to64 by DSK"
-#define AppVer  "1.1.5"
+#define AppVer  "1.2.0"
 
 [Setup]
 AppId={{6E1F2A3C-5B7D-4C8E-9A10-32A064D5C001}
@@ -29,6 +29,7 @@ Name: "desktopicon"; Description: "Crear icono en el escritorio"; Flags: uncheck
 [Files]
 ; VST3 -> carpeta estándar de VST3
 Source: "..\dist\32to64.vst3\*"; DestDir: "{commoncf64}\VST3\32to64.vst3"; Flags: recursesubdirs ignoreversion
+Source: "..\dist\32to64 FX.vst3\*"; DestDir: "{commoncf64}\VST3\32to64 FX.vst3"; Flags: recursesubdirs ignoreversion
 ; App y procesos externos (el VST3 los encuentra por registro: InstallDir)
 Source: "..\dist\32to64 Standalone.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\32to64Host64.exe";      DestDir: "{app}"; Flags: ignoreversion

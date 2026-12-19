@@ -5,8 +5,13 @@
 // Vive en %APPDATA%\DSK\32to64. El escaneo es SOLO bajo demanda (startScan()).
 namespace s2t
 {
-constexpr const char* kAppName = "32to64 by DSK";
-constexpr const char* kVersion = "1.1.5";
+#ifdef S2T_FX
+constexpr bool kFx = true;   // plugin "32to64 FX by DSK": aloja efectos (audio de la pista -> plugin -> salida)
+#else
+constexpr bool kFx = false;
+#endif
+constexpr const char* kAppName = kFx ? "32to64 FX by DSK" : "32to64 by DSK";
+constexpr const char* kVersion = "1.2.0";
 constexpr const char* kCompany = "DSK Music";
 
 // JUCE no refleja en isFullScreen() una ventana maximizada con el botón del sistema: se pregunta a Windows (PluginEditor.cpp).
@@ -19,7 +24,7 @@ struct PluginEntry
     juce::String name, path, vendor;
     bool is64 = true;
     bool isVst2 = false;
-    int instrument = -1; // 1 instrumento, 0 efecto (se oculta), -1 desconocido
+    int instrument = -1; // 1 instrumento, 0 efecto, -1 desconocido (la lista de instrumentos oculta los 0; la de efectos, los 1)
 };
 
 class Config : public juce::ChangeBroadcaster, private juce::DeletedAtShutdown

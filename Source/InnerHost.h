@@ -47,6 +47,10 @@ public:
     int getProgramCurrent() const noexcept { return programCurrent.load(); }
     // Pares estéreo de salida deseados (1 = estéreo). Se aplica en el siguiente prepare().
     void setOutputPairs (int pairs) noexcept { outPairsWanted = juce::jlimit (1, s2t::ipc::kMaxChannels / 2, pairs); }
+    // Modo efecto: el audio de la pista entra al plugin (por defecto instrumento: sin entrada). Fijarlo antes de load().
+    void setFxMode (bool on) noexcept { fxMode = on; }
+    bool isFxMode() const noexcept { return fxMode.load(); }
+    int getPluginIsInstrument() const noexcept { return pluginIsInstrument.load(); } // -1 aún desconocido
     void poll(); // ~30 Hz: lee el estado compartido y avisa a los listeners
 
     bool isLoaded() const noexcept { return state.load() == Running; }
@@ -106,6 +110,8 @@ private:
     std::array<std::atomic<bool>, kMaxParams> dirty {};
     std::atomic<int> latency { 0 }, numParams { 0 };
     std::atomic<int> programCount { 0 }, programCurrent { 0 }, outPairsWanted { 1 };
+    std::atomic<bool> fxMode { false };
+    std::atomic<int> pluginIsInstrument { -1 };
     int lastProgCount = 0, lastProgCurrent = 0;
 
     // polling

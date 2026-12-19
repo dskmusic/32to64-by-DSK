@@ -42,6 +42,7 @@ private:
 juce::AudioProcessor::BusesProperties S2TProcessor::makeBuses()
 {
     auto b = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    if (s2t::kFx) return b.withInput ("Input", juce::AudioChannelSet::stereo(), true); // efecto: una entrada y una salida estéreo
     for (int i = 2; i <= InnerHost::kMaxPairs; ++i)
         b = b.withOutput ("Output " + juce::String (i), juce::AudioChannelSet::stereo(), false);
     return b;
@@ -56,6 +57,7 @@ S2TProcessor::S2TProcessor()
     for (auto& c : ccSlot) c = -1;
     for (auto& d : ccDirty) d = false;
     for (auto& v : ccVal) v = 0.0f;
+    host.setFxMode (s2t::kFx);
     host.addListener (this);
     startTimerHz (30);
 }
@@ -72,6 +74,7 @@ void S2TProcessor::prepareToPlay (double sr, int block)
     int top = 0; // índice de la última salida estéreo activa (pueden quedar huecos: salida 2 apagada y 3 encendida)
     for (int i = 1; i < getBusCount (false); ++i) if (getBus (false, i)->isEnabled()) top = i;
     host.setOutputPairs (top + 1);
+    if (s2t::kFx) { bypassDelay.setSize (2, kDelayLen); bypassDelay.clear(); bypassPos = 0; }
     wideCap = juce::jmax (block, 8192);
     wide.setSize (2 * InnerHost::kMaxPairs, wideCap); // sin reservas en el hilo de audio
     host.prepare (sr, block);
@@ -82,6 +85,9 @@ void S2TProcessor::releaseResources() { host.release(); }
 
 bool S2TProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
+    if (s2t::kFx) // efecto: entrada y salida iguales, estéreo o mono
+        return l.getMainInputChannelSet() == l.getMainOutputChannelSet()
+            && (l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo() || l.getMainOutputChannelSet() == juce::AudioChannelSet::mono());
     if (l.getMainOutputChannelSet() != juce::AudioChannelSet::stereo() || ! l.getMainInputChannelSet().isDisabled()) return false;
     for (int i = 1; i < l.outputBuses.size(); ++i)
         if (! l.outputBuses.getReference (i).isDisabled() && l.outputBuses.getReference (i) != juce::AudioChannelSet::stereo()) return false;
@@ -91,6 +97,32 @@ bool S2TProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 void S2TProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    if (s2t::kFx)
+    {
+        const int n = buffer.getNumSamples();
+        auto peak = [&] { float p = 0; for (int c = 0; c < buffer.getNumChannels(); ++c) p = juce::jmax (p, buffer.getMagnitude (c, 0, n)); return p; };
+        inPeak = juce::jmax (inPeak.load(), peak());
+        applyCc (midi);
+        // El bypass conserva la latencia del efecto (si no, la pista se adelantaría respecto a lo que compensa el DAW):
+        // la entrada se guarda siempre en un anillo y, puenteado, se emite retrasada la latencia que se informó.
+        const int mask = kDelayLen - 1, ch = juce::jmin (2, buffer.getNumChannels());
+        if (bypassDelay.getNumChannels() >= ch && n < kDelayLen / 2)
+        {
+            for (int c = 0; c < ch; ++c)
+                for (int i = 0; i < n; ++i) bypassDelay.setSample (c, (bypassPos + i) & mask, buffer.getSample (c, i));
+            if (bypass.load())
+            {
+                const int lat = juce::jlimit (0, kDelayLen / 2, getLatencySamples());
+                for (int c = 0; c < ch; ++c)
+                    for (int i = 0; i < n; ++i) buffer.setSample (c, i, bypassDelay.getSample (c, (bypassPos + i - lat) & mask));
+            }
+            bypassPos = (bypassPos + n) & mask;
+        }
+        if (! bypass.load()) host.process (buffer, midi, getPlayHead());
+        outPeak = juce::jmax (outPeak.load(), peak());
+        recorder.process (buffer, getPlayHead()); // graba la salida procesada
+        return;
+    }
     keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true); // ratón + teclado del PC
     applyHold (midi);
     applyCc (midi);
@@ -276,6 +308,15 @@ void S2TProcessor::innerLoaded()
 
     setLatencySamples (host.getLatency()); // informa al DAW de la latencia del plugin
     updateHostDisplay (ChangeDetails().withParameterInfoChanged (true).withLatencyChanged (true));
+
+    // VST2 sin categoría: si el plugin se declara instrumento se recuerda (la lista de efectos lo oculta). Lo contrario no se guarda:
+    // muchos VST2 instrumento no marcan "synth" y desaparecerían de la lista de instrumentos.
+    if (host.getPluginIsInstrument() == 1)
+    {
+        auto& cfg = s2t::Config::get();
+        for (auto& p : cfg.plugins)
+            if (p.path == host.getPath() && p.instrument == -1) { p.instrument = 1; cfg.save(); cfg.sendChangeMessage(); break; }
+    }
 }
 
 void S2TProcessor::innerDied (const juce::String& why)

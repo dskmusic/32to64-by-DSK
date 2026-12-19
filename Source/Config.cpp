@@ -211,7 +211,7 @@ juce::File Config::dir() const
 {
     const auto over = juce::SystemStats::getEnvironmentVariable ("S2T_CONFIG_DIR", {}); // solo tests
     auto d = over.isNotEmpty() ? juce::File (over)
-                               : juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("DSK").getChildFile ("32to64");
+                               : juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("DSK").getChildFile (kFx ? "32to64 FX" : "32to64"); // el FX tiene su propia lista y ajustes (dos DLL no deben pisarse el archivo)
     d.createDirectory();
     return d;
 }

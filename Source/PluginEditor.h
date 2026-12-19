@@ -79,7 +79,9 @@ private:
     juce::Rectangle<int> centerArea;
     bool loadingShown = false;
     void updateLoading();
-    juce::ToggleButton holdBtn;
+    juce::ToggleButton holdBtn, bypassBtn;
+    juce::Rectangle<int> meterArea;   // efecto: medidores de entrada/salida
+    float meterIn = 0.0f, meterOut = 0.0f;
     juce::TextButton presetBtn, prevPresetBtn, nextPresetBtn; // selector de presets del instrumento cargado
     juce::TextButton updateBtn;   // aparece si hay una versión nueva en GitHub
     juce::Component::SafePointer<juce::DialogWindow> midiDialog;

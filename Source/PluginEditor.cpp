@@ -61,7 +61,7 @@ public:
     PluginListPanel()
     {
         addAndMakeVisible (search);
-        search.setTextToShowWhenEmpty (U ("Buscar instrumento…"), juce::Colours::grey);
+        search.setTextToShowWhenEmpty ((s2t::kFx ? U ("Buscar efecto…") : U ("Buscar instrumento…")), juce::Colours::grey);
         search.onTextChange = [this] { rebuild(); };
         search.setEscapeAndReturnKeysConsumed (false);
 
@@ -141,7 +141,7 @@ private:
         for (int i = 0; i < cfg.plugins.size(); ++i)
         {
             const auto& p = cfg.plugins.getReference (i);
-            if (p.instrument == 0) continue; // efectos conocidos: fuera
+            if (p.instrument == (s2t::kFx ? 1 : 0)) continue; // la lista de instrumentos oculta los efectos conocidos y la de efectos, los instrumentos
             if (q.isNotEmpty() && ! p.name.containsIgnoreCase (q) && ! p.vendor.containsIgnoreCase (q)) continue;
             switch (cfg.listFilter)
             {
@@ -158,7 +158,7 @@ private:
                 for (int j = 0; j < cfg.plugins.size() && ! hasBetter; ++j)
                 {
                     const auto& o = cfg.plugins.getReference (j);
-                    if (j == i || o.instrument == 0 || ! o.name.equalsIgnoreCase (p.name)) continue;
+                    if (j == i || o.instrument == (s2t::kFx ? 1 : 0) || ! o.name.equalsIgnoreCase (p.name)) continue;
                     hasBetter = rank (o) > rank (p) || (rank (o) == rank (p) && j < i);
                 }
                 if (hasBetter) continue;
@@ -172,7 +172,7 @@ private:
         scanBtn.setButtonText (cfg.isScanning() ? U ("Cancelar escaneo") : U ("Escanear"));
         scanBtn.setTooltip (U ("Busca plugins en las carpetas configuradas (solo cuando lo pides)"));
         count.setText (cfg.isScanning() ? cfg.getScanStatus()
-                                        : juce::String ((int) visible.size()) + U (" instrumentos")
+                                        : juce::String ((int) visible.size()) + (s2t::kFx ? U (" efectos") : U (" instrumentos"))
                                               + (cfg.plugins.isEmpty() ? U (" · pulsa Escanear") : juce::String()),
                        juce::dontSendNotification);
     }
@@ -235,7 +235,7 @@ private:
 
         juce::StringArray others;
         for (auto& o : Config::get().plugins)
-            if (o.path != p->path && o.instrument != 0 && o.name.equalsIgnoreCase (p->name))
+            if (o.path != p->path && o.instrument != (s2t::kFx ? 1 : 0) && o.name.equalsIgnoreCase (p->name))
                 others.add (juce::String (o.isVst2 ? "VST2 " : "VST3 ") + (o.is64 ? "64" : "32") + " bit: " + o.path);
         if (others.isEmpty()) return t;
         return t + "\n\n" + U ("Posibles duplicados:") + "\n" + others.joinIntoString ("\n");
@@ -479,7 +479,8 @@ public:
         recBtn.setButtonText (U ("● Grabar"));
         stopBtn.setButtonText (U ("■"));
         playBtn.setButtonText (U ("▶"));
-        recBtn.setTooltip (U ("Graba SOLO el sonido del instrumento (el metrónomo no entra en la grabación)"));
+        recBtn.setTooltip (s2t::kFx ? U ("Graba la salida del efecto (ya procesada)") : U ("Graba SOLO el sonido del instrumento (el metrónomo no entra en la grabación)"));
+        if (s2t::kFx) for (auto* c : std::initializer_list<juce::Component*> { &metroBtn, &bpmSlider, &beatsBox, &volSlider, &countBtn, &syncBtn }) c->setVisible (false);
         stopBtn.setTooltip (U ("Detener grabación o reproducción"));
         playBtn.setTooltip (U ("Reproducir la última grabación"));
         takesBtn.setButtonText (U ("Grabaciones…"));
@@ -563,6 +564,7 @@ public:
         auto take = [&] (juce::Component& c, int w) { c.setBounds (r.removeFromLeft (w)); r.removeFromLeft (6); };
         take (recBtn, 92); take (stopBtn, 30); take (playBtn, 30); take (timeLabel, 66);
         r.removeFromLeft (10);
+        if (s2t::kFx) { takesBtn.setBounds (r.removeFromRight (108)); return; } // efecto: sin metrónomo
         take (metroBtn, 100); take (bpmSlider, 118); take (beatsBox, 56); take (volSlider, 74); take (countBtn, 66);
         if (! isStandalone) take (syncBtn, 52);
         takesBtn.setBounds (r.removeFromRight (108));
@@ -636,7 +638,14 @@ S2TEditor::S2TEditor (S2TProcessor& p)
     if (standalone) pcKeys = std::make_unique<PcKeyHook> (proc);
     keyboard = std::make_unique<S2TKeyboard> (proc, ! standalone);
     addChildComponent (*keyboard);
-    keyboard->setVisible (Config::get().showKeyboard);
+    keyboard->setVisible (! s2t::kFx && Config::get().showKeyboard);
+    if (s2t::kFx)
+    {
+        holdBtn.setVisible (false); releaseBtn.setVisible (false);
+        addAndMakeVisible (bypassBtn);
+        bypassBtn.setToggleState (proc.bypass.load(), juce::dontSendNotification);
+        bypassBtn.onClick = [this] { proc.bypass = bypassBtn.getToggleState(); repaint(); };
+    }
     addAndMakeVisible (view);
 
     setSize (1000, 660);
@@ -678,6 +687,8 @@ void S2TEditor::retranslate()
     holdBtn.setButtonText (U ("Mantener teclas"));
     holdBtn.setTooltip (U ("Las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o controlador MIDI)"));
     releaseBtn.setButtonText (U ("Soltar todo"));
+    bypassBtn.setButtonText (U ("Puentear (bypass)"));
+    bypassBtn.setTooltip (U ("El audio pasa sin procesar por el efecto"));
     applyUpdateUi();
     presetBtn.setTooltip (U ("Presets del instrumento cargado (también puedes usar el selector del propio plugin)"));
     prevPresetBtn.setTooltip (U ("Preset anterior"));
@@ -688,7 +699,7 @@ bool S2TEditor::sidebarVisible() const { return Config::get().showSidebar; }
 
 int S2TEditor::keyboardHeight() const
 {
-    return Config::get().showKeyboard ? juce::jlimit (70, 130, getWidth() / 12) : 0;
+    return ! s2t::kFx && Config::get().showKeyboard ? juce::jlimit (70, 130, getWidth() / 12) : 0;
 }
 
 void S2TEditor::mouseDown (const juce::MouseEvent&)
@@ -716,6 +727,22 @@ void S2TEditor::paint (juce::Graphics& g)
         g.drawFittedText (detached != nullptr ? U ("Instrumento en ventana separada\n(Ver ▸ Instrumento en ventana separada para volver)")
                                               : U ("Arrastra aquí un plugin .vst3, .dll o .zip\no elígelo en la lista lateral"),
                           area.reduced (20), juce::Justification::centred, 3);
+    }
+    if (s2t::kFx && ! meterArea.isEmpty())
+    {
+        auto m = meterArea;
+        g.setColour (l.findColour (juce::Label::textColourId).withAlpha (0.7f));
+        g.setFont (juce::FontOptions (11.0f));
+        for (auto [txt, val] : { std::pair<const char*, float> { "IN", meterIn }, { "OUT", meterOut } })
+        {
+            auto row = m.removeFromTop (m.getHeight() / (txt[0] == 'I' ? 2 : 1)).reduced (0, 1);
+            g.drawText (txt, row.removeFromLeft (28), juce::Justification::centredLeft);
+            g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRect (row);
+            const float db = juce::Decibels::gainToDecibels (val, -60.0f);
+            g.setColour (db > -1.0f ? juce::Colour (0xffff6b6b) : s2t::accent());
+            g.fillRect (row.withWidth ((int) (row.getWidth() * (db + 60.0f) / 60.0f)));
+            g.setColour (l.findColour (juce::Label::textColourId).withAlpha (0.7f));
+        }
     }
     if (dragOver)
     {
@@ -747,9 +774,18 @@ void S2TEditor::resized()
     if (sidebarVisible()) sidebar->setBounds (r.removeFromLeft (sideW));
 
     auto strip = r.removeFromTop (stripH).reduced (10, 0);
-    releaseBtn.setBounds (strip.removeFromRight (86).reduced (0, 2));
-    strip.removeFromRight (6);
-    holdBtn.setBounds (strip.removeFromRight (140));
+    if (s2t::kFx)
+    {
+        bypassBtn.setBounds (strip.removeFromRight (150));
+        meterArea = strip.removeFromRight (110).reduced (0, 5);
+        strip.removeFromRight (6);
+    }
+    else
+    {
+        releaseBtn.setBounds (strip.removeFromRight (86).reduced (0, 2));
+        strip.removeFromRight (6);
+        holdBtn.setBounds (strip.removeFromRight (140));
+    }
     if (updateBtn.isVisible()) { strip.removeFromRight (6); updateBtn.setBounds (strip.removeFromRight (120).reduced (0, 2)); }
     if (progCount > 1)
     {
@@ -779,7 +815,7 @@ void S2TEditor::updateLoading()
     const bool on = proc.host.isLoading();
     if (on)
     {
-        loadLabel.setText (U ("Cargando instrumento…") + "\n" + proc.host.getLoadingName(), juce::dontSendNotification);
+        loadLabel.setText ((s2t::kFx ? U ("Cargando efecto…") : U ("Cargando instrumento…")) + "\n" + proc.host.getLoadingName(), juce::dontSendNotification);
         auto c = centerArea.getCentre();
         loadLabel.setBounds (juce::Rectangle<int> (460, 70).withCentre ({ c.x, c.y - 24 }));
         loadBar.setBounds (juce::Rectangle<int> (320, 14).withCentre ({ c.x, c.y + 28 }));
@@ -979,7 +1015,7 @@ void S2TEditor::toggleRecording()
 
 // ---------------------------------------------------------------- menú
 
-juce::StringArray S2TEditor::getMenuBarNames() { return { U ("Archivo"), U ("Instrumentos"), U ("Grabación"), U ("Teclado"), U ("Ver"), U ("Ayuda") }; }
+juce::StringArray S2TEditor::getMenuBarNames() { return { U ("Archivo"), s2t::kFx ? U ("Efectos") : U ("Instrumentos"), U ("Grabación"), s2t::kFx ? juce::String ("MIDI") : U ("Teclado"), U ("Ver"), U ("Ayuda") }; }
 
 juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
 {
@@ -1007,14 +1043,17 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
             m.addItem (51, U ("Reproducir última grabación"));
             m.addItem (52, U ("Grabaciones…"));
             m.addSeparator();
-            m.addItem (53, U ("Metrónomo"), true, rec.metroOn.load());
-            m.addItem (54, U ("Cuenta previa de un compás"), true, rec.countIn.load());
+            if (! s2t::kFx) { m.addItem (53, U ("Metrónomo"), true, rec.metroOn.load());
+                              m.addItem (54, U ("Cuenta previa de un compás"), true, rec.countIn.load()); }
             break;
         case 3:
-            m.addItem (40, U ("Mostrar teclado"), true, cfg.showKeyboard);
-            m.addItem (41, U ("Mantener teclas"), true, proc.getHoldKeys());
-            m.addItem (42, U ("Soltar todas las teclas"));
-            m.addSeparator();
+            if (! s2t::kFx)
+            {
+                m.addItem (40, U ("Mostrar teclado"), true, cfg.showKeyboard);
+                m.addItem (41, U ("Mantener teclas"), true, proc.getHoldKeys());
+                m.addItem (42, U ("Soltar todas las teclas"));
+                m.addSeparator();
+            }
             m.addItem (44, U ("Controles MIDI (CC)…"), proc.host.isLoaded());
             if (pcKeys != nullptr)
                 m.addItem (43, U ("Teclado del PC siempre activo (aunque el foco esté en el plugin)"), true, pcKeys->enabled.load());
@@ -1029,12 +1068,12 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
                 lm.addItem (62, "English", true, cfg.lang == "en");
                 m.addSubMenu (U ("Idioma") + " / Language", lm);
             }
-            m.addItem (22, U ("Instrumento en ventana separada"), proc.host.isLoaded(), detached != nullptr);
+            m.addItem (22, (s2t::kFx ? U ("Efecto en ventana separada") : U ("Instrumento en ventana separada")), proc.host.isLoaded(), detached != nullptr);
             if (juce::JUCEApplicationBase::isStandaloneApp())
                 m.addItem (23, U ("Recordar el último instrumento al abrir"), true, cfg.rememberLast);
             break;
         default:
-            m.addItem (30, U ("Ayuda y acerca de 32to64…"));
+            m.addItem (30, (s2t::kFx ? U ("Ayuda y acerca de 32to64 FX…") : U ("Ayuda y acerca de 32to64…")));
             m.addItem (31, U ("Ver carpeta de configuración"));
             m.addSeparator();
             m.addItem (32, U ("Buscar actualizaciones automáticamente (GitHub, 1 vez al día)"), true, cfg.checkUpdates);
@@ -1147,6 +1186,10 @@ void S2TEditor::timerCallback()
     transport->refresh();
     updateLoading();
     if (keyboard->isVisible()) keyboard->repaint(); // notas mantenidas
+    if (s2t::kFx) { // medidores: el procesador guarda el pico, aquí se lee y se baja
+        meterIn = juce::jmax (meterIn * 0.85f, proc.inPeak.exchange (0.0f));
+        meterOut = juce::jmax (meterOut * 0.85f, proc.outPeak.exchange (0.0f));
+        repaint (meterArea.expanded (2)); }
 
     if (++tick % 7 != 0) return; // ~400 ms
     const bool noticeActive = juce::Time::getMillisecondCounter() < noticeUntil;

@@ -179,6 +179,7 @@ InnerHost::RpcReply InnerHost::rpc (Cmd cmd, int64_t a0, int64_t a1, const void*
     sh->payloadSize = (uint32_t) size;
     sh->cmd = cmd; sh->arg0 = a0; sh->arg1 = a1;
     sh->outPairs = outPairsWanted.load();
+    sh->fxMode = fxMode.load() ? 1 : 0;
     SetEvent (ctlReq);
 
     HANDLE hs[2] = { ctlDone, proc };
@@ -277,6 +278,7 @@ void InnerHost::finishLoad (const juce::String& pluginName, const juce::File& fi
         lastEditorSerial = sh->editorSerial.load();
         lastLatency = sh->latency.load();
         latency = lastLatency;
+        pluginIsInstrument = sh->pluginIsInstrument.load();
         numParams = n;
         name = pluginName;
         path = file.getFullPathName();
@@ -523,15 +525,19 @@ void InnerHost::process (juce::AudioBuffer<float>& io, juce::MidiBuffer& midi, j
     const juce::SpinLock::ScopedTryLockType sl (chanLock);
     for (int k = 0; k < 200 && ! sl.isLocked(); ++k) { YieldProcessor(); sl.retryLock(); } // el hilo de mensajes retiene el cerrojo microsegundos: reintento breve antes de callar el bloque
 
+    const bool fx = fxMode.load();
     if (! sl.isLocked() || state.load() != Running || chan == nullptr || n > kMaxBlock) // ponytail: bloques >8192 => silencio
     {
-        io.clear();
+        if (! fx) io.clear(); // efecto sin cargar / caído: la pista pasa sin procesar (seca), no se silencia
         return;
     }
 
     auto* sh = chan->sh;
     sh->numSamples = n;
     sh->outChannels = juce::jlimit (1, kMaxChannels, io.getNumChannels());
+    const int inCh = fx ? juce::jlimit (1, 2, io.getNumChannels()) : 0; // instrumento: 0 (si no, audio[] aún tiene la salida anterior)
+    for (int c = 0; c < inCh; ++c) std::memcpy (sh->audio[c], io.getReadPointer (c), sizeof (float) * (size_t) n);
+    sh->inChannels = inCh;
 
     int nm = 0;
     for (const auto m : midi)
@@ -581,7 +587,7 @@ void InnerHost::process (juce::AudioBuffer<float>& io, juce::MidiBuffer& midi, j
         return;
     }
 
-    io.clear(); // silencio; el DAW sigue vivo
+    if (! fx) io.clear(); // silencio; el DAW sigue vivo (un efecto deja pasar la señal seca)
     if (w == WAIT_OBJECT_0 + 1)          { deathCode = 1; state = Dead; }
     else if (++timeouts >= kMaxTimeouts) { deathCode = 2; state = Dead; }
 }

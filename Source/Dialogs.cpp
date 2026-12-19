@@ -180,18 +180,60 @@ void showFoldersDialog (juce::Component* around)
 // ================================================================ Manual (formato rico, bilingüe)
 
 // Texto del manual en los dos idiomas: se elige según el idioma activo.
-static juce::String L (const char* es, const char* en) { return juce::String::fromUTF8 (Config::get().english() ? en : es); }
+static juce::String L (const char* es, const char* en)
+{
+    auto t = juce::String::fromUTF8 (Config::get().english() ? en : es);
+    if (kFx) // las secciones comunes del manual se escribieron para el instrumento: en el plugin de efectos se adaptan las palabras
+        for (auto [a, b] : { std::pair<const char*, const char*> { "Teclado ▸ Controles", "MIDI ▸ Controles" }, { "Keyboard ▸ MIDI", "MIDI ▸ MIDI" },
+                             { "Instrumentos ▸", "Efectos ▸" }, { "Instruments ▸", "Effects ▸" }, { "Instrumento", "Efecto" }, { "instrumento", "efecto" },
+                             { "Instrument", "Effect" }, { "instrument", "effect" } })
+            t = t.replace (juce::String::fromUTF8 (a), juce::String::fromUTF8 (b));
+    return t;
+}
 
 class ManualView : public juce::Component
 {
 public:
     ManualView()
     {
+        if (kFx)
+        {
+            h ("Qué es", "What is it");
+            p ("32to64 FX by DSK es un plugin VST3 de efectos que carga efectos VST de 32 y de 64 bits dentro de cualquier DAW de 64 bits: lo insertas en una pista y el audio de la pista pasa por el efecto elegido. "
+               "El efecto se ejecuta en un proceso externo, así que si se cuelga, tu DAW sigue vivo (la pista sigue sonando sin procesar).",
+               "32to64 FX by DSK is a VST3 effect plugin that loads 32-bit and 64-bit VST effects inside any 64-bit DAW: insert it on a track and the track's audio goes through the chosen effect. "
+               "The effect runs in an external process, so if it hangs, your DAW stays alive (the track keeps playing unprocessed).");
+
+            h ("Primeros pasos", "Getting started");
+            b ("Inserta «32to64 FX by DSK» como efecto en una pista de tu DAW. Archivo ▸ Abrir… o arrastra un .vst3, .dll o .zip (con un efecto VST dentro) sobre la ventana.",
+               "Insert “32to64 FX by DSK” as an effect on a DAW track. File ▸ Open… or drag a .vst3, .dll or .zip (with a VST effect inside) onto the window.");
+            b ("Efectos ▸ Carpetas… para indicar dónde buscar y pulsa «Escanear». El escaneo solo ocurre cuando tú lo pides. Esta lista es independiente de la de 32to64 y muestra solo efectos.",
+               "Effects ▸ Folders… to choose where to look, then press “Scan”. Scanning only happens when you ask for it. This list is separate from the one in 32to64 and shows effects only.");
+            b ("Lista lateral: escribe para filtrar y haz doble clic (o Intro) para cargar. Tecla Supr o clic derecho para quitar de la lista (pide confirmación; no se borra ningún archivo).",
+               "Side list: type to filter and double-click (or Enter) to load. Del key or right-click removes it from the list (asks first; no file is deleted).");
+            b ("Efectos ▸ Restaurar eliminados devuelve a la lista lo que quitaste.", "Effects ▸ Restore removed brings back what you removed.");
+
+            h ("Procesar audio", "Processing audio");
+            b ("La entrada y la salida son estéreo (o mono, si la pista lo es). Los efectos mono reciben la mezcla de L y R; si la pista es mono se duplica en los efectos estéreo.",
+               "Input and output are stereo (or mono, if the track is). Mono effects receive the L+R mix; a mono track is duplicated for stereo effects.");
+            b ("Puentear (bypass): el audio pasa sin procesar. Los medidores IN / OUT de la franja superior muestran el nivel de entrada y de salida (rojo = cerca de 0 dB).",
+               "Bypass: the audio passes unprocessed. The IN / OUT meters in the top strip show input and output level (red = near 0 dB).");
+            b ("La latencia del efecto se informa al DAW para que la compense, y las colas (reverbs, ecos) no se cortan cuando la pista queda en silencio.",
+               "The effect's latency is reported to the DAW so it can compensate it, and tails (reverbs, echoes) are not cut when the track goes silent.");
+            b ("Si el efecto no se carga o su proceso externo falla, la pista sigue sonando sin procesar (nunca se queda muda).",
+               "If the effect does not load or its external process fails, the track keeps playing unprocessed (it never goes mute).");
+            b ("Algunos efectos reciben también las notas MIDI de la pista (afinadores, generadores de acordes…). No hay entrada sidechain en esta versión.",
+               "Some effects also receive the track's MIDI notes (pitch correctors, chord tools…). There is no sidechain input in this version.");
+        }
+        else
+        {
         h ("Qué es", "What is it");
         p ("32to64 es un plugin VST3 (y una aplicación independiente) que carga instrumentos VST de 32 y de 64 bits dentro de cualquier DAW de 64 bits. "
-           "Cada instrumento se ejecuta en un proceso externo, así que si el plugin se cuelga, tu DAW sigue vivo.",
+           "Cada instrumento se ejecuta en un proceso externo, así que si el plugin se cuelga, tu DAW sigue vivo. "
+           "Para los efectos hay un plugin aparte: «32to64 FX by DSK».",
            "32to64 is a VST3 plugin (and a standalone app) that loads 32-bit and 64-bit VST instruments inside any 64-bit DAW. "
-           "Each instrument runs in an external process, so if a plugin hangs, your DAW stays alive.");
+           "Each instrument runs in an external process, so if a plugin hangs, your DAW stays alive. "
+           "For effects there is a separate plugin, “32to64 FX by DSK”.");
 
         h ("Primeros pasos", "Getting started");
         b ("Archivo ▸ Abrir… o arrastra un .vst3, .dll o .zip (con un VST dentro) sobre la ventana.", "File ▸ Open… or drag a .vst3, .dll or .zip (with a VST inside) onto the window.");
@@ -208,6 +250,7 @@ public:
         b ("Controlador MIDI (standalone): todas las entradas MIDI se abren solas.", "MIDI controller (standalone): all MIDI inputs are opened automatically.");
         b ("«Mantener teclas»: las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o MIDI). «Soltar todo» las apaga.",
            "“Hold keys”: notes keep sounding until pressed again (mouse, PC keyboard or MIDI). “Release all” stops them.");
+        }
 
         h ("Presets", "Presets");
         b ("Si el instrumento tiene presets, aparece un selector (◀ nombre ▶) junto a la franja de estado. Funciona aunque el plugin no traiga su propio selector.",
@@ -221,10 +264,12 @@ public:
         b ("Instrumentos ▸ Ocultar duplicados deja solo uno de cada nombre (prefiere 64 bits y VST3). Los favoritos siempre se ven.",
            "Instruments ▸ Hide duplicates keeps only one of each name (prefers 64-bit and VST3). Favorites are always shown.");
 
+        if (! kFx) {
         h ("Varias salidas de audio", "Multiple audio outputs");
         b ("El plugin VST3 ofrece hasta 8 salidas estéreo. Por defecto solo está activa la principal; actívalas desde el DAW (según el DAW: «salidas» o «buses» del plugin). Si el instrumento tiene varias salidas, cada una llega a su par.",
            "The VST3 plugin offers up to 8 stereo outputs. Only the main one is active by default; enable the others from your DAW (depending on the DAW: the plugin's “outputs” or “buses”). If the instrument has several outputs, each one reaches its own pair.");
 
+        }
         h ("Controles MIDI (CC)", "MIDI controls (CC)");
         b ("Teclado ▸ Controles MIDI (CC)… muestra los parámetros del instrumento. Elige uno, pulsa «Aprender» y mueve un mando de tu controlador: ese CC controlará el parámetro.",
            "Keyboard ▸ MIDI controls (CC)… lists the instrument's parameters. Pick one, press “Learn” and move a knob on your controller: that CC will control the parameter.");
@@ -235,6 +280,13 @@ public:
         b ("Una vez al día, como máximo, 32to64 consulta en GitHub si hay una versión nueva y lo muestra con un botón discreto. Solo se hace una petición anónima a GitHub; no se envía ningún dato tuyo. Ayuda ▸ Buscar actualizaciones automáticamente lo activa o desactiva.",
            "At most once a day, 32to64 asks GitHub whether a newer version exists and shows a discreet button. Only an anonymous request is made to GitHub; none of your data is sent. Help ▸ Check for updates automatically switches it on or off.");
 
+        if (kFx)
+        {
+            h ("Grabar", "Recording");
+            b ("● Grabar graba la salida del efecto (ya procesada), en WAV de 24 bits o MP3. «Grabaciones…» abre la lista de tomas: reproducir, exportar, abrir la carpeta o eliminar.",
+               "● Record captures the effect output (already processed), as 24-bit WAV or MP3. “Recordings…” opens the list of takes: play, export, open the folder or delete.");
+        }
+        else {
         h ("Grabar y metrónomo", "Recording and metronome");
         b ("● Grabar graba SOLO el sonido del instrumento, en WAV de 24 bits o MP3. El metrónomo nunca entra en la grabación.",
            "● Record captures ONLY the instrument sound, as 24-bit WAV or MP3. The metronome never enters the recording.");
@@ -243,6 +295,8 @@ public:
         b ("Metrónomo: activa, ajusta el tempo y el compás, el volumen y la cuenta previa de un compás. En el plugin puede seguir el tempo del DAW.",
            "Metronome: switch it on, set tempo, time signature, volume and a one-bar count-in. In the plugin it can follow the DAW tempo.");
 
+        }
+        if (! kFx) {
         h ("Ventana del instrumento", "Instrument window");
         b ("Standalone: la ventana se adapta al tamaño de cada instrumento al cargarlo (si es enorme se maximiza) y recuerda si la cerraste maximizada.",
            "Standalone: the window adapts to each instrument's size when it loads (huge ones are maximised) and remembers if you closed it maximised.");
@@ -251,6 +305,11 @@ public:
         b ("Ver ▸ Instrumento en ventana separada saca su interfaz a su propia ventana; ciérrala para volver.",
            "View ▸ Instrument in separate window moves its interface to its own window; close it to go back.");
 
+        } else {
+        h ("Ventana del efecto", "Effect window");
+        b ("Si la interfaz del efecto no se puede redimensionar, se muestra centrada arriba. Ver ▸ Efecto en ventana separada saca su interfaz a su propia ventana; ciérrala para volver.",
+           "If the effect's interface cannot be resized it is shown centred at the top. View ▸ Effect in separate window moves its interface to its own window; close it to go back.");
+        }
         h ("32 y 64 bits", "32 and 64 bit");
         b ("La arquitectura se lee de la cabecera del archivo: los de 64 bits van a 32to64Host64.exe y los de 32 bits a 32to64Host32.exe.",
            "The architecture is read from the file header: 64-bit plugins go to 32to64Host64.exe and 32-bit ones to 32to64Host32.exe.");
@@ -260,7 +319,7 @@ public:
            "The plugin and its state are saved in the DAW project, and latency is reported to the DAW.");
         b ("Portable: los procesos externos van dentro del propio archivo y se extraen solos si no se encuentran.",
            "Portable: the external processes are embedded in the file itself and extract themselves if they are not found.");
-        b ("VST2 (.dll) de 32 y 64 bits: se cargan con un alojamiento propio, sin SDK de Steinberg (solo instrumentos).", "VST2 (.dll), 32 and 64 bit: loaded with an own host, no Steinberg SDK (instruments only).");
+        b ("VST2 (.dll) de 32 y 64 bits: se cargan con un alojamiento propio, sin SDK de Steinberg (instrumentos y efectos).", "VST2 (.dll), 32 and 64 bit: loaded with an own host, no Steinberg SDK (instruments and effects).");
 
         h ("Idioma y apariencia", "Language and appearance");
         b ("Ver ▸ Idioma: automático (según el sistema), español o English. Ver ▸ Modo oscuro cambia el tema.",
@@ -376,7 +435,7 @@ public:
         g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
         g.drawText (kAppName, 96, 16, getWidth() - 110, 30, juce::Justification::centredLeft);
         g.setFont (juce::FontOptions (13.0f));
-        g.drawText (U ("Versión ") + kVersion + U ("  ·  Plugin VST3 + standalone para Windows"), 96, 46, getWidth() - 110, 18, juce::Justification::centredLeft);
+        g.drawText (U ("Versión ") + kVersion + U (kFx ? "  ·  Plugin VST3 de efectos para Windows" : "  ·  Plugin VST3 + standalone para Windows"), 96, 46, getWidth() - 110, 18, juce::Justification::centredLeft);
         g.setColour (accent());
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
         g.drawText (kCompany, 96, 64, getWidth() - 110, 20, juce::Justification::centredLeft);
@@ -407,6 +466,6 @@ private:
 
 void showHelpDialog (juce::Component* around)
 {
-    launch (new HelpContent(), U ("Ayuda y acerca de 32to64"), around, true);
+    launch (new HelpContent(), U (kFx ? "Ayuda y acerca de 32to64 FX" : "Ayuda y acerca de 32to64"), around, true);
 }
 } // namespace s2t

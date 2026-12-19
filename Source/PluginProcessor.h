@@ -1,6 +1,8 @@
 #pragma once
 #include "InnerHost.h"
 #include "Recorder.h"
+#include "Config.h"
+#include <limits>
 
 class S2TProcessor : public juce::AudioProcessor,
                      private InnerHost::Listener,
@@ -19,11 +21,11 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "32to64 by DSK"; }
+    const juce::String getName() const override { return s2t::kAppName; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return s2t::kFx ? std::numeric_limits<double>::infinity() : 0.0; } // efecto: colas de reverb; el DAW no debe dejar de llamar con silencio
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram (int) override {}
@@ -61,6 +63,12 @@ public:
     void clearAllCc() noexcept              { for (auto& c : ccSlot) c = -1; learnSlot = -1; ++ccVersion; }
     uint32_t getCcVersion() const noexcept  { return ccVersion.load(); } // cambia al asignar/quitar (la ventana se refresca)
     InnerHost host;
+    // Efecto: puentear (pasa la señal seca) y picos de entrada/salida para los medidores (el editor los lee y los baja)
+    std::atomic<bool> bypass { false };
+    std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f };
+    static constexpr int kDelayLen = 1 << 17;          // retardo del bypass: se escribe SIEMPRE, así conmutar no deja huecos y la latencia sigue igual
+    juce::AudioBuffer<float> bypassDelay;
+    int bypassPos = 0;
     void markProjectDirty() { updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); } // tras cambiar de preset desde nuestra interfaz
 
 private:

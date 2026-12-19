@@ -27,14 +27,14 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Build everything (hosts 64/32, VST3, standalone, installer)
+      - name: Build everything (hosts 64/32, VST3 instrument, VST3 FX, standalone, installer)
         shell: pwsh
         run: ./build.ps1
 
       - name: Package
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist/32to64.vst3","dist/32to64 Standalone.exe" -DestinationPath "dist/32to64_Portable.zip" -Force
+          Compress-Archive -Path "dist/32to64.vst3","dist/32to64 FX.vst3","dist/32to64 Standalone.exe" -DestinationPath "dist/32to64_Portable.zip" -Force
           Get-ChildItem dist | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4

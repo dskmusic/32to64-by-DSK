@@ -129,7 +129,14 @@ public:
         }
         if (count > 0) { ev->numEvents = count; ev->reserved = 0; dispatch (effProcessEvents, 0, 0, ev); }
 
-        for (int i = 0; i < nIn; ++i)  { std::fill (zeroIn[(size_t) i].begin(), zeroIn[(size_t) i].begin() + n, 0.0f); inPtrs[(size_t) i] = zeroIn[(size_t) i].data(); }
+        // Entradas: copia del audio recibido (si no hay, silencio). No se procesa "in place": muchos VST2 antiguos fallan con entrada = salida.
+        for (int i = 0; i < nIn; ++i)
+        {
+            auto& in = zeroIn[(size_t) i];
+            if (i < buf.getNumChannels() && fx->numInputs > 0) std::memcpy (in.data(), buf.getReadPointer (i), sizeof (float) * (size_t) n);
+            else std::fill (in.begin(), in.begin() + n, 0.0f);
+            inPtrs[(size_t) i] = in.data();
+        }
         for (int i = 0; i < nOut; ++i)
         {
             if (i < buf.getNumChannels()) { std::fill (buf.getWritePointer (i), buf.getWritePointer (i) + n, 0.0f); outPtrs[(size_t) i] = buf.getWritePointer (i); }
@@ -162,6 +169,8 @@ public:
         return {};
     }
     int numVst2Outputs() const noexcept { return fx != nullptr ? fx->numOutputs : 0; }
+    int numVst2Inputs() const noexcept  { return fx != nullptr ? fx->numInputs : 0; }
+    bool isSynth() const noexcept       { return fx != nullptr && (fx->flags & flagIsSynth) != 0; }
     void changeProgramName (int, const juce::String&) override {}
 
     // Estado: chunk del plugin si lo soporta; si no, el valor de todos los parámetros.

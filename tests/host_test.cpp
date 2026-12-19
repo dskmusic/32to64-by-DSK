@@ -6,6 +6,7 @@
 #include "Mp3Encoder.h"
 #include "Config.h"
 #include "UpdateCheck.h"
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -240,6 +241,68 @@ int main (int argc, char** argv)
         CloseHandle (pi.hProcess); CloseHandle (pi.hThread);
     }
 
+    // ---- Efecto VST2 de prueba (S2T_FX_X64 / S2T_FX_X86): entrada de audio, polaridad, mono, latencia, modo instrumento sin entrada ----
+    for (const char* var : { "S2T_FX_X64", "S2T_FX_X86", "S2T_FX_V3" })
+    {
+        const auto path = juce::SystemStats::getEnvironmentVariable (var, {});
+        if (path.isEmpty()) continue;
+        std::cout << "[1m] Efecto VST2 (" << var << "): " << path << "\n";
+        auto sine = [] (juce::AudioBuffer<float>& b, int blk)
+        {
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    b.setSample (c, i, 0.8f * std::sin (0.05f * (float) (blk * b.getNumSamples() + i)));
+        };
+        {
+            InnerHost h;
+            h.setFxMode (true);
+            juce::String err;
+            CHECK (loadAndWait (h, juce::File (path), err) && err.isEmpty() && h.isLoaded());
+            h.prepare (48000.0, 512); pump (500); h.poll();
+            std::cout << "  nombre=" << h.getName() << " latencia=" << h.getLatency() << " esInstrumento=" << h.getPluginIsInstrument() << "\n";
+            CHECK (h.getLatency() == 64);
+            CHECK (h.getPluginIsInstrument() == 0);
+            juce::AudioBuffer<float> in (2, 512), io (2, 512);
+            double errL = 0, errR = 0; float peak = 0;
+            for (int blk = 0; blk < 40; ++blk)
+            {
+                sine (in, blk); io.makeCopyOf (in);
+                juce::MidiBuffer m;
+                h.process (io, m, nullptr);
+                for (int i = 0; i < 512; ++i)
+                {
+                    errL = juce::jmax (errL, (double) std::abs (io.getSample (0, i) - 0.5f * in.getSample (0, i)));
+                    errR = juce::jmax (errR, (double) std::abs (io.getSample (1, i) + 0.5f * in.getSample (1, i)));
+                }
+                peak = juce::jmax (peak, io.getMagnitude (0, 512));
+            }
+            std::cout << "  error L=" << errL << " R=" << errR << " pico=" << peak << "\n";
+            CHECK (peak > 0.3f && errL < 1e-5 && errR < 1e-5);
+            // entrada mono (un solo canal): se duplica, el resultado sigue siendo 0.5*x en L y -0.5*x en R
+            juce::AudioBuffer<float> mono (1, 512), ref (1, 512);
+            sine (mono, 3); ref.makeCopyOf (mono);
+            juce::MidiBuffer mm; h.process (mono, mm, nullptr);
+            CHECK (std::abs (mono.getSample (0, 100) - 0.5f * ref.getSample (0, 100)) < 1e-5f);
+        }
+        {
+            InnerHost h; // modo instrumento: aunque el audio de entrada traiga señal, el plugin no la recibe
+            juce::String err;
+            CHECK (loadAndWait (h, juce::File (path), err) && err.isEmpty());
+            h.prepare (48000.0, 512); pump (500);
+            juce::AudioBuffer<float> io (2, 512); float peak = 0;
+            for (int blk = 0; blk < 20; ++blk) { sine (io, blk); juce::MidiBuffer m; h.process (io, m, nullptr); peak = juce::jmax (peak, io.getMagnitude (0, 512)); }
+            std::cout << "  instrumento: pico=" << peak << "\n";
+            CHECK (peak < 1e-6f);
+        }
+        {
+            InnerHost h; // efecto sin cargar: la señal pasa seca
+            h.setFxMode (true);
+            juce::AudioBuffer<float> io (2, 512), in (2, 512); sine (in, 0); io.makeCopyOf (in);
+            juce::MidiBuffer m; h.process (io, m, nullptr);
+            CHECK (std::abs (io.getSample (0, 100) - in.getSample (0, 100)) < 1e-9f);
+        }
+    }
+
     // ---- VST2 (.dll) de 64 y 32 bits: rutas en S2T_VST2_X64 / S2T_VST2_X86 (opcional) ----
     for (const char* var : { "S2T_VST2_X64", "S2T_VST2_X86" })
     {
@@ -435,6 +498,90 @@ int main (int argc, char** argv)
         mp3.deleteFile();
         file.deleteFile();
     }
+
+    // ---- [1n] Efectos reales (S2T_FX_REAL = rutas separadas por «|»): carga en modo efecto, procesa ruido y comprueba que no cae ni da NaN ----
+    if (const auto real = juce::SystemStats::getEnvironmentVariable ("S2T_FX_REAL", {}); real.isNotEmpty())
+        for (const auto& path : juce::StringArray::fromTokens (real, "|", ""))
+        {
+            std::cout << "[1n] Efecto real: " << path << "\n";
+            InnerHost h; h.setFxMode (true);
+            juce::String err;
+            const bool ok = loadAndWait (h, juce::File (path), err) && err.isEmpty() && h.isLoaded();
+            std::cout << "  cargado=" << ok << " err=" << err << "\n";
+            CHECK (ok);
+            if (! ok) continue;
+            h.prepare (48000.0, 512); pump (800); h.poll();
+            juce::Random rnd (7);
+            juce::AudioBuffer<float> io (2, 512);
+            double sumIn = 0, sumOut = 0; bool finite = true, differs = false;
+            for (int blk = 0; blk < 300 && h.isLoaded(); ++blk)
+            {
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) io.setSample (c, i, 0.25f * (rnd.nextFloat() * 2.0f - 1.0f) * (blk % 60 < 40 ? 1.0f : 0.0f));
+                juce::AudioBuffer<float> ref; ref.makeCopyOf (io);
+                juce::MidiBuffer m; h.process (io, m, nullptr);
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i)
+                {
+                    const float y = io.getSample (c, i);
+                    if (! std::isfinite (y)) finite = false;
+                    if (std::abs (y - ref.getSample (c, i)) > 1e-4f) differs = true;
+                    sumIn += std::abs (ref.getSample (c, i)); sumOut += std::abs (y);
+                }
+                if (blk % 20 == 0) pump (5);
+            }
+            std::cout << "  nombre=" << h.getName() << " latencia=" << h.getLatency() << " esInstrumento=" << h.getPluginIsInstrument()
+                      << " entrada/salida=" << sumIn << "/" << sumOut << " modifica la señal=" << differs << "\n";
+            CHECK (h.isLoaded() && ! h.isDead());
+            CHECK (finite);
+            CHECK (sumOut > 1.0); // hay salida (el efecto no deja la pista muda)
+        }
+
+    // ---- [2f] 32to64 FX.vst3 (S2T_FX_VST3) con el efecto de prueba (S2T_FX_X64 o S2T_FX_X86): categoría, nombre, entrada -> salida, latencia, cola ----
+    if (const auto fxVst3 = juce::SystemStats::getEnvironmentVariable ("S2T_FX_VST3", {}); fxVst3.isNotEmpty())
+        for (const char* var : { "S2T_FX_X64", "S2T_FX_X86" })
+        {
+            const auto fxDll = juce::SystemStats::getEnvironmentVariable (var, {});
+            if (fxDll.isEmpty()) continue;
+            std::cout << "[2f] 32to64 FX.vst3 con " << var << "\n";
+            if (juce::SystemStats::getEnvironmentVariable ("S2T_NO_HOST_DIR_FOR_VST3", {}).isNotEmpty())
+                SetEnvironmentVariableW (L"S2T_HOST_DIR", nullptr); // hosts incrustados en el propio FX (portable)
+            juce::AudioPluginFormatManager fm;
+            fm.addFormat (std::make_unique<juce::VST3PluginFormat>());
+            juce::OwnedArray<juce::PluginDescription> descs;
+            fm.getFormat (0)->findAllTypesForFile (descs, fxVst3);
+            CHECK (descs.size() == 1);
+            if (descs.isEmpty()) return 1;
+            std::cout << "  nombre=" << descs[0]->name << " instrumento=" << descs[0]->isInstrument << " uid=" << descs[0]->uniqueId << " cat=" << descs[0]->category << "\n";
+            CHECK (descs[0]->name == "32to64 FX by DSK" && ! descs[0]->isInstrument);
+            std::unique_ptr<juce::AudioPluginInstance> inst; bool done = false;
+            fm.createPluginInstanceAsync (*descs[0], 48000.0, 512, [&] (std::unique_ptr<juce::AudioPluginInstance> i, const juce::String&) { inst = std::move (i); done = true; });
+            for (int i = 0; i < 200 && ! done; ++i) pump (50);
+            CHECK (inst != nullptr);
+            if (inst == nullptr) return 1;
+            CHECK (inst->getTotalNumInputChannels() == 2 && inst->getTotalNumOutputChannels() == 2);
+            CHECK (inst->getTailLengthSeconds() > 1.0e6); // "cola infinita": el DAW no corta las colas de reverb
+            inst->setPlayConfigDetails (2, 2, 48000.0, 512);
+            inst->prepareToPlay (48000.0, 512);
+            juce::XmlElement xml ("S2T"); xml.setAttribute ("path", fxDll); xml.setAttribute ("chunk", "");
+            juce::MemoryBlock saved, wrapped; juce::AudioProcessor::copyXmlToBinary (xml, saved);
+            juce::XmlElement head ("VST3PluginState"); head.createNewChildElement ("IComponent")->addTextElement (saved.toBase64Encoding());
+            juce::AudioProcessor::copyXmlToBinary (head, wrapped);
+            inst->setStateInformation (wrapped.getData(), (int) wrapped.getSize());
+            for (int i = 0; i < 80; ++i) pump (50);
+            std::cout << "  latencia=" << inst->getLatencySamples() << "\n";
+            CHECK (inst->getLatencySamples() == 64);
+            juce::AudioBuffer<float> in (2, 512), io (2, 512); double e = 0; float pk = 0;
+            for (int blk = 0; blk < 40; ++blk)
+            {
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) in.setSample (c, i, 0.8f * std::sin (0.05f * (float) (blk * 512 + i)));
+                io.makeCopyOf (in); juce::MidiBuffer m; inst->processBlock (io, m);
+                for (int i = 0; i < 512; ++i) e = juce::jmax (e, (double) std::abs (io.getSample (0, i) - 0.5f * in.getSample (0, i)), (double) std::abs (io.getSample (1, i) + 0.5f * in.getSample (1, i)));
+                pk = juce::jmax (pk, io.getMagnitude (0, 512));
+            }
+            std::cout << "  error=" << e << " pico=" << pk << "\n";
+            CHECK (pk > 0.3f && e < 1e-5);
+            inst->setStateInformation (nullptr, 0); // no debe tumbar nada
+            inst->releaseResources();
+        }
 
     std::cout << "[2] A través de 32to64.vst3\n";
     if (juce::SystemStats::getEnvironmentVariable ("S2T_NO_HOST_DIR_FOR_VST3", {}).isNotEmpty())
