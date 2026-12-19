@@ -3,6 +3,7 @@
 #include "Dialogs.h"
 #include "RecordingsDialog.h"
 #include "MidiMapDialog.h"
+#include "MidiFilterDialog.h"
 #include "UpdateCheck.h"
 #include <map>
 #include <BinaryData.h>
@@ -588,6 +589,153 @@ private:
     juce::ComboBox beatsBox;
 };
 
+// Ruedas de pitch y modulación + pedal de sustain en pantalla (a la izquierda del teclado). Todo por atomics del procesador.
+class WheelsPanel : public juce::Component
+{
+public:
+    explicit WheelsPanel (S2TProcessor& p) : proc (p)
+    {
+        for (auto* s : { &pitch, &mod })
+        {
+            addAndMakeVisible (*s);
+            s->setSliderStyle (juce::Slider::LinearVertical);
+            s->setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+        }
+        pitch.setRange (0, 16383, 1); pitch.setValue (8192, juce::dontSendNotification);
+        pitch.setDoubleClickReturnValue (true, 8192);
+        pitch.onValueChange = [this] { proc.uiPitch = (int) pitch.getValue(); };
+        pitch.onDragEnd = [this] { pitch.setValue (8192); };   // la rueda vuelve al centro al soltarla
+        mod.setRange (0, 127, 1); mod.setValue (0, juce::dontSendNotification);
+        mod.onValueChange = [this] { proc.uiMod = (int) mod.getValue(); };
+        addAndMakeVisible (pedal);
+        pedal.setClickingTogglesState (true);
+        pedal.onClick = [this] { proc.uiSustain = pedal.getToggleState(); };
+        retranslate();
+    }
+    void retranslate()
+    {
+        pitch.setTooltip (s2t::tr ("Rueda de pitch (vuelve al centro al soltarla)"));
+        mod.setTooltip (s2t::tr ("Rueda de modulación"));
+        pedal.setButtonText (s2t::tr ("Pedal"));
+        pedal.setTooltip (s2t::tr ("Pedal de sustain (clic para activar / desactivar)"));
+    }
+    void sync() // tras un pánico u otro cambio desde fuera
+    {
+        if (! pitch.isMouseButtonDown()) pitch.setValue (proc.uiPitch.load(), juce::dontSendNotification);
+        if (! mod.isMouseButtonDown())   mod.setValue (proc.uiMod.load(), juce::dontSendNotification);
+        pedal.setToggleState (proc.uiSustain.load(), juce::dontSendNotification);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (4, 3);
+        r.removeFromBottom (12); // rótulos
+        pitch.setBounds (r.removeFromLeft (22)); r.removeFromLeft (3);
+        mod.setBounds (r.removeFromLeft (22));   r.removeFromLeft (5);
+        pedal.setBounds (r.withSizeKeepingCentre (r.getWidth(), juce::jmin (r.getHeight(), 44)));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (findColour (juce::Label::textColourId).withAlpha (0.7f));
+        g.setFont (juce::FontOptions (9.5f));
+        auto r = getLocalBounds().reduced (4, 3).removeFromBottom (12);
+        g.drawText ("Pitch", r.removeFromLeft (28), juce::Justification::centred);
+        g.drawText ("Mod", r.removeFromLeft (24), juce::Justification::centred);
+    }
+private:
+    S2TProcessor& proc;
+    juce::Slider pitch, mod;
+    juce::TextButton pedal;
+};
+
+// Selector de presets con buscador y favoritos (los favoritos se guardan por plugin + nombre del preset).
+class PresetPicker : public juce::Component, private juce::ListBoxModel
+{
+public:
+    PresetPicker (const juce::String& pluginPath, const juce::StringArray& namesIn, int currentIn, std::function<void (int)> pickIn)
+        : path (pluginPath), names (namesIn), current (currentIn), pick (std::move (pickIn)), laf (Config::get().dark)
+    {
+        setLookAndFeel (&laf);
+        addAndMakeVisible (search);
+        search.setTextToShowWhenEmpty (s2t::tr ("Buscar preset…"), juce::Colours::grey);
+        search.onTextChange = [this] { rebuild(); };
+        search.onReturnKey = [this] { if (! rows.isEmpty()) choose (rows[0]); };
+        addAndMakeVisible (favOnly);
+        favOnly.setButtonText (s2t::tr ("Solo favoritos ★"));
+        favOnly.onClick = [this] { rebuild(); };
+        addAndMakeVisible (list);
+        list.setModel (this);
+        list.setRowHeight (24);
+        rebuild();
+        const int at = rows.indexOf (current);
+        if (at >= 0) { list.selectRow (at, false, true); list.scrollToEnsureRowIsOnscreen (at); }
+        setSize (360, 440);
+    }
+    ~PresetPicker() override { setLookAndFeel (nullptr); }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (8);
+        search.setBounds (r.removeFromTop (26)); r.removeFromTop (4);
+        favOnly.setBounds (r.removeFromTop (22)); r.removeFromTop (4);
+        list.setBounds (r);
+    }
+    void parentHierarchyChanged() override { if (isShowing()) search.grabKeyboardFocus(); }
+
+private:
+    juce::String label (int i) const { const auto n = names[i].trim(); return juce::String (i + 1) + ".  " + (n.isNotEmpty() ? n : s2t::tr ("Preset ") + juce::String (i + 1)); }
+    juce::String keyOf (int i) const { return Config::presetKey (path, names[i]); }
+
+    void rebuild()
+    {
+        rows.clear();
+        const auto q = search.getText().trim();
+        for (int i = 0; i < names.size(); ++i)
+        {
+            if (q.isNotEmpty() && ! label (i).containsIgnoreCase (q)) continue;
+            if (favOnly.getToggleState() && ! Config::get().isPresetFavorite (keyOf (i))) continue;
+            rows.add (i);
+        }
+        list.updateContent(); list.repaint();
+    }
+    void choose (int index)
+    {
+        if (pick) pick (index);
+        if (auto* cb = findParentComponentOfClass<juce::CallOutBox>()) cb->dismiss();
+    }
+
+    int getNumRows() override { return rows.size(); }
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+    {
+        if (! juce::isPositiveAndBelow (row, rows.size())) return;
+        const int i = rows[row];
+        if (selected || i == current) { g.setColour (s2t::accent().withAlpha (selected ? 0.35f : 0.18f)); g.fillRect (0, 0, w, h); }
+        g.setColour (findColour (juce::Label::textColourId));
+        g.setFont (juce::FontOptions (14.0f));
+        g.drawText (label (i), 8, 0, w - 40, h, juce::Justification::centredLeft, true);
+        const bool fav = Config::get().isPresetFavorite (keyOf (i));
+        g.setColour (fav ? s2t::accent() : findColour (juce::Label::textColourId).withAlpha (0.35f));
+        g.drawText (fav ? juce::String::fromUTF8 ("\xe2\x98\x85") : juce::String::fromUTF8 ("\xe2\x98\x86"), w - 32, 0, 28, h, juce::Justification::centred);
+    }
+    void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+    {
+        if (! juce::isPositiveAndBelow (row, rows.size())) return;
+        const int i = rows[row];
+        if (e.x > list.getWidth() - 36) { auto& c = Config::get(); c.setPresetFavorite (keyOf (i), ! c.isPresetFavorite (keyOf (i))); if (favOnly.getToggleState()) rebuild(); else list.repaint(); return; }
+        choose (i);
+    }
+    void returnKeyPressed (int row) override { if (juce::isPositiveAndBelow (row, rows.size())) choose (rows[row]); }
+
+    juce::String path;
+    juce::StringArray names;
+    int current;
+    std::function<void (int)> pick;
+    s2t::S2TLookAndFeel laf;
+    juce::TextEditor search;
+    juce::ToggleButton favOnly;
+    juce::ListBox list;
+    juce::Array<int> rows;
+};
+
 // ================================================================ Editor
 
 S2TEditor::S2TEditor (S2TProcessor& p)
@@ -613,6 +761,29 @@ S2TEditor::S2TEditor (S2TProcessor& p)
     holdBtn.setToggleState (proc.getHoldKeys(), juce::dontSendNotification);
     holdBtn.onClick = [this] { proc.setHoldKeys (holdBtn.getToggleState()); };
     addAndMakeVisible (releaseBtn);
+    addAndMakeVisible (gainSlider);
+    gainSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    gainSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    gainSlider.setRange (-24.0, 12.0, 0.1);
+    gainSlider.setDoubleClickReturnValue (true, 0.0);
+    gainSlider.textFromValueFunction = [] (double v) { return juce::String (v, 1) + " dB"; };
+    gainSlider.setPopupDisplayEnabled (true, true, this);
+    gainSlider.setValue (juce::Decibels::gainToDecibels (proc.outGain.load(), -24.0f), juce::dontSendNotification);
+    gainSlider.onValueChange = [this] { proc.outGain = gainSlider.getValue() <= -24.0 ? 0.0f : juce::Decibels::decibelsToGain ((float) gainSlider.getValue()); };
+    if (s2t::kFx)
+    {
+        addAndMakeVisible (mixSlider);
+        mixSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+        mixSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+        mixSlider.setRange (0.0, 100.0, 1.0);
+        mixSlider.setDoubleClickReturnValue (true, 100.0);
+        mixSlider.textFromValueFunction = [] (double v) { return juce::String ((int) v) + " %"; };
+        mixSlider.setPopupDisplayEnabled (true, true, this);
+        mixSlider.setValue (100.0 * proc.mix.load(), juce::dontSendNotification);
+        mixSlider.onValueChange = [this] { proc.mix = (float) (mixSlider.getValue() / 100.0); };
+    }
+    addChildComponent (locateBtn);
+    locateBtn.onClick = [this] { locatePlugin(); };
     for (auto* b : { &presetBtn, &prevPresetBtn, &nextPresetBtn }) addChildComponent (*b);
     addChildComponent (updateBtn);
     updateBtn.onClick = [] { if (gNewUrl.isNotEmpty()) juce::URL (gNewUrl).launchInDefaultBrowser(); };
@@ -632,7 +803,7 @@ S2TEditor::S2TEditor (S2TProcessor& p)
     nextPresetBtn.onClick = [this] { stepPreset (+1); };
     retranslate();
     applyUpdateUi();
-    releaseBtn.onClick = [this] { proc.releaseAllKeys(); };
+    releaseBtn.onClick = [this] { proc.panic(); if (wheels != nullptr) wheels->sync(); };
 
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
     if (standalone) pcKeys = std::make_unique<PcKeyHook> (proc);
@@ -646,7 +817,9 @@ S2TEditor::S2TEditor (S2TProcessor& p)
         bypassBtn.setToggleState (proc.bypass.load(), juce::dontSendNotification);
         bypassBtn.onClick = [this] { proc.bypass = bypassBtn.getToggleState(); repaint(); };
     }
+    if (! s2t::kFx) { wheels = std::make_unique<WheelsPanel> (proc); addChildComponent (*wheels); }
     addAndMakeVisible (view);
+    updateLocateUi();
 
     setSize (1000, 660);
     setResizable (true, true);
@@ -666,6 +839,7 @@ S2TEditor::~S2TEditor()
     tooltipWindow.setLookAndFeel (nullptr);
     if (recDialog != nullptr) recDialog->exitModalState (0); // la ventana de grabaciones usa el procesador
     if (midiDialog != nullptr) midiDialog->exitModalState (0);
+    if (filterDialog != nullptr) filterDialog->exitModalState (0);
     Config::get().removeChangeListener (this);
     proc.host.removeListener (this);
     menuBar.setModel (nullptr);
@@ -686,7 +860,13 @@ void S2TEditor::retranslate()
 {
     holdBtn.setButtonText (U ("Mantener teclas"));
     holdBtn.setTooltip (U ("Las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o controlador MIDI)"));
-    releaseBtn.setButtonText (U ("Soltar todo"));
+    releaseBtn.setButtonText (U ("Pánico"));
+    releaseBtn.setTooltip (U ("Apaga todas las notas y sonidos del instrumento (envía All Notes Off / All Sound Off), suelta las teclas mantenidas y centra las ruedas"));
+    gainSlider.setTooltip (U ("Ganancia de salida (doble clic = 0 dB)"));
+    mixSlider.setTooltip (U ("Mezcla seco / húmedo (100 % = solo el efecto; doble clic = 100 %)"));
+    locateBtn.setButtonText (U ("Localizar…"));
+    locateBtn.setTooltip (U ("El plugin guardado en el proyecto ya no está en su sitio: elige dónde está ahora (se conserva su estado)"));
+    if (wheels != nullptr) wheels->retranslate();
     bypassBtn.setButtonText (U ("Puentear (bypass)"));
     bypassBtn.setTooltip (U ("El audio pasa sin procesar por el efecto"));
     applyUpdateUi();
@@ -728,6 +908,10 @@ void S2TEditor::paint (juce::Graphics& g)
                                               : U ("Arrastra aquí un plugin .vst3, .dll o .zip\no elígelo en la lista lateral"),
                           area.reduced (20), juce::Justification::centred, 3);
     }
+    g.setColour (l.findColour (juce::Label::textColourId).withAlpha (0.7f));
+    g.setFont (juce::FontOptions (11.0f));
+    if (! gainLabel.isEmpty()) g.drawText (s2t::kFx ? U ("Salida") : U ("Vol."), gainLabel, juce::Justification::centredLeft);
+    if (! mixLabel.isEmpty())  g.drawText (U ("Mix"), mixLabel, juce::Justification::centredLeft);
     if (s2t::kFx && ! meterArea.isEmpty())
     {
         auto m = meterArea;
@@ -763,28 +947,50 @@ void S2TEditor::resized()
     }
 
     auto r = getLocalBounds();
-    menuBar.setBounds (r.removeFromTop (menuH));
+    {   // fila del menú: a la derecha, ganancia de salida (y mezcla en el FX), que así no ocupan la franja de estado
+        auto row = r.removeFromTop (menuH);
+        auto place = [&] (juce::Slider& sl, juce::Rectangle<int>& lab, int total, int labW)
+        {
+            auto a = row.removeFromRight (total);
+            lab = a.removeFromLeft (labW);
+            sl.setBounds (a.reduced (0, 3));
+            row.removeFromRight (10);
+        };
+        row.removeFromRight (6);
+        gainLabel = {}; mixLabel = {};
+        place (gainSlider, gainLabel, s2t::kFx ? 150 : 140, s2t::kFx ? 46 : 32);
+        if (s2t::kFx) place (mixSlider, mixLabel, 130, 30);
+        menuBar.setBounds (row);
+    }
     transport->setBounds (r.removeFromTop (transportH));
 
     const int kbH = keyboardHeight();
     keyboard->setVisible (kbH > 0);
-    if (kbH > 0) keyboard->setBounds (r.removeFromBottom (kbH)); // ancho completo: sin huecos
+    if (wheels != nullptr) wheels->setVisible (kbH > 0);
+    if (kbH > 0)
+    {
+        auto kb = r.removeFromBottom (kbH); // ancho completo: sin huecos
+        if (wheels != nullptr) wheels->setBounds (kb.removeFromLeft (116));
+        keyboard->setBounds (kb);
+    }
 
     sidebar->setVisible (sidebarVisible());
     if (sidebarVisible()) sidebar->setBounds (r.removeFromLeft (sideW));
 
     auto strip = r.removeFromTop (stripH).reduced (10, 0);
+    if (locateBtn.isVisible()) { locateBtn.setBounds (strip.removeFromRight (110).reduced (0, 2)); strip.removeFromRight (6); }
     if (s2t::kFx)
     {
         bypassBtn.setBounds (strip.removeFromRight (150));
         meterArea = strip.removeFromRight (110).reduced (0, 5);
-        strip.removeFromRight (6);
+        strip.removeFromRight (8);
     }
     else
     {
         releaseBtn.setBounds (strip.removeFromRight (86).reduced (0, 2));
         strip.removeFromRight (6);
         holdBtn.setBounds (strip.removeFromRight (140));
+        strip.removeFromRight (6);
     }
     if (updateBtn.isVisible()) { strip.removeFromRight (6); updateBtn.setBounds (strip.removeFromRight (120).reduced (0, 2)); }
     if (progCount > 1)
@@ -807,6 +1013,37 @@ void S2TEditor::resized()
         else               view.setBounds (r.getX() + juce::jmax (0, (r.getWidth() - innerW) / 2), r.getY(),
                                            juce::jmin (innerW, r.getWidth()), juce::jmin (innerH, r.getHeight())); // nunca pisa el teclado
     }
+}
+
+// «Localizar…»: el proyecto trae un plugin que ya no está donde se guardó. Primero se busca en la lista escaneada por nombre de archivo.
+void S2TEditor::updateLocateUi()
+{
+    const bool missing = proc.isPluginMissing();
+    if (missing == missingShown) return;
+    missingShown = missing;
+    locateBtn.setVisible (missing);
+    resized();
+}
+
+void S2TEditor::locatePlugin()
+{
+    const auto missing = proc.getMissingPath();
+    if (missing.isEmpty()) return;
+    const auto found = Config::get().findByFileName (juce::File (missing).getFileName());
+    if (found.isNotEmpty())
+    {
+        proc.relocate (juce::File (found));
+        showNotice (U ("Plugin encontrado en: ") + found);
+        return;
+    }
+    auto start = juce::File (missing).getParentDirectory();
+    while (! start.exists() && start != start.getParentDirectory()) start = start.getParentDirectory();
+    chooser = std::make_unique<juce::FileChooser> (U ("Localizar el plugin"), start, "*.vst3;*.dll");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectDirectories,
+                          [safe = juce::Component::SafePointer<S2TEditor> (this)] (const juce::FileChooser& fc)
+    {
+        if (safe != nullptr && fc.getResult() != juce::File()) safe->proc.relocate (fc.getResult());
+    });
 }
 
 // Indicador de carga (instrumentos pesados): barra de progreso en la zona central mientras el proceso externo carga el plugin
@@ -904,20 +1141,15 @@ void S2TEditor::showPresetMenu()
     {
         if (safe == nullptr || names.isEmpty()) return;
         safe->progNames = names; safe->progCur = cur; safe->updatePresetUi();
-        juce::PopupMenu m;
-        for (int i = 0; i < names.size(); ++i)
+        auto content = std::make_unique<PresetPicker> (safe->proc.host.getPath(), names, cur, [safe] (int index)
         {
-            const auto nm = names[i].trim();
-            m.addItem (i + 1, juce::String (i + 1) + ".  " + (nm.isNotEmpty() ? nm : U ("Preset ") + juce::String (i + 1)), true, i == cur);
-        }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&safe->presetBtn).withMaximumNumColumns (4), [safe] (int r)
-        {
-            if (safe == nullptr || r <= 0) return;
-            safe->progCur = r - 1;
-            safe->proc.host.setProgram (r - 1);
+            if (safe == nullptr) return;
+            safe->progCur = index;
+            safe->proc.host.setProgram (index);
             safe->proc.markProjectDirty();
             safe->updatePresetUi();
         });
+        juce::CallOutBox::launchAsynchronously (std::move (content), safe->presetBtn.getScreenBounds(), nullptr);
     });
 }
 
@@ -1030,6 +1262,7 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addItem (3, U ("Quitar plugin cargado…"), proc.host.isLoaded() || proc.host.isDead());
             m.addItem (4, U ("Reiniciar proceso"), proc.host.isDead());
+            m.addItem (6, U ("Reiniciar automáticamente si el proceso externo se cae"), true, cfg.autoRestart);
             break;
         case 1:
             m.addItem (10, U ("Carpetas…"));
@@ -1051,7 +1284,8 @@ juce::PopupMenu S2TEditor::getMenuForIndex (int index, const juce::String&)
             {
                 m.addItem (40, U ("Mostrar teclado"), true, cfg.showKeyboard);
                 m.addItem (41, U ("Mantener teclas"), true, proc.getHoldKeys());
-                m.addItem (42, U ("Soltar todas las teclas"));
+                m.addItem (42, U ("Pánico (apagar todas las notas y sonidos)"));
+                m.addItem (45, U ("Filtro MIDI: transposición, rango y velocidad…"));
                 m.addSeparator();
             }
             m.addItem (44, U ("Controles MIDI (CC)…"), proc.host.isLoaded());
@@ -1092,6 +1326,7 @@ void S2TEditor::menuItemSelected (int id, int)
         case 2:  chooseFile (true);  break;
         case 3:  askUnload(); break;
         case 4:  proc.restartAfterFailure(); break;
+        case 6:  cfg.autoRestart = ! cfg.autoRestart; cfg.save(); break;
         case 10: s2t::showFoldersDialog (this); break;
         case 11: if (cfg.isScanning()) cfg.cancelScan(); else cfg.startScan(); break;
         case 12: cfg.restoreExcluded(); break;
@@ -1122,7 +1357,8 @@ void S2TEditor::menuItemSelected (int id, int)
         case 31: cfg.dir().startAsProcess(); break;
         case 40: cfg.showKeyboard = ! cfg.showKeyboard; cfg.save(); cfg.sendChangeMessage(); break;
         case 41: proc.setHoldKeys (! proc.getHoldKeys()); holdBtn.setToggleState (proc.getHoldKeys(), juce::dontSendNotification); break;
-        case 42: proc.releaseAllKeys(); break;
+        case 42: proc.panic(); if (wheels != nullptr) wheels->sync(); break;
+        case 45: if (filterDialog == nullptr) filterDialog = s2t::showMidiFilterDialog (this, proc); break;
         case 50: toggleRecording(); break;
         case 51: transport->playBtn.triggerClick(); break;
         case 52: if (recDialog == nullptr) recDialog = s2t::showRecordingsDialog (this, proc); break;
@@ -1199,6 +1435,14 @@ void S2TEditor::timerCallback()
                                    : (proc.statusIsError() ? juce::Colour (0xffff6b6b) : getLookAndFeel().findColour (juce::Label::textColourId)));
     holdBtn.setToggleState (proc.getHoldKeys(), juce::dontSendNotification);
     transport->syncFromProcessor();
+    if (! gainSlider.isMouseButtonDown()) gainSlider.setValue (juce::Decibels::gainToDecibels (proc.outGain.load(), -24.0f), juce::dontSendNotification);
+    if (s2t::kFx)
+    {
+        if (! mixSlider.isMouseButtonDown()) mixSlider.setValue (100.0 * proc.mix.load(), juce::dontSendNotification);
+        bypassBtn.setToggleState (proc.bypass.load(), juce::dontSendNotification);
+    }
+    if (wheels != nullptr && wheels->isVisible()) wheels->sync();
+    updateLocateUi();
 }
 
 // ---------------------------------------------------------------- abrir / soltar

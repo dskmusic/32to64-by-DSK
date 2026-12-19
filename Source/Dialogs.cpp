@@ -218,6 +218,8 @@ public:
                "Input and output are stereo (or mono, if the track is). Mono effects receive the L+R mix; a mono track is duplicated for stereo effects.");
             b ("Puentear (bypass): el audio pasa sin procesar. Los medidores IN / OUT de la franja superior muestran el nivel de entrada y de salida (rojo = cerca de 0 dB).",
                "Bypass: the audio passes unprocessed. The IN / OUT meters in the top strip show input and output level (red = near 0 dB).");
+            b ("Mix: mezcla seco / húmedo (100 % = solo el efecto). La señal seca va alineada con la latencia del efecto. Salida: ganancia de salida de −24 a +12 dB. Doble clic en el mando = valor por defecto. Se guardan con el proyecto.",
+               "Mix: dry / wet blend (100 % = effect only). The dry signal is aligned with the effect's latency. Output: output gain from −24 to +12 dB. Double-click a knob = default value. Both are saved with the project.");
             b ("La latencia del efecto se informa al DAW para que la compense, y las colas (reverbs, ecos) no se cortan cuando la pista queda en silencio.",
                "The effect's latency is reported to the DAW so it can compensate it, and tails (reverbs, echoes) are not cut when the track goes silent.");
             b ("Si el efecto no se carga o su proceso externo falla, la pista sigue sonando sin procesar (nunca se queda muda).",
@@ -248,13 +250,25 @@ public:
         b ("Teclado del PC (standalone): A W S E D F T G Y H U J K O L P tocan notas; Z y X bajan y suben de octava. Funciona aunque el foco esté en el plugin o en su ventana separada.",
            "PC keyboard (standalone): A W S E D F T G Y H U J K O L P play notes; Z and X shift the octave. It works even when the plugin or its detached window has focus.");
         b ("Controlador MIDI (standalone): todas las entradas MIDI se abren solas.", "MIDI controller (standalone): all MIDI inputs are opened automatically.");
-        b ("«Mantener teclas»: las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o MIDI). «Soltar todo» las apaga.",
-           "“Hold keys”: notes keep sounding until pressed again (mouse, PC keyboard or MIDI). “Release all” stops them.");
+        b ("«Mantener teclas»: las notas siguen sonando hasta pulsarlas otra vez (ratón, teclado del PC o MIDI).",
+           "“Hold keys”: notes keep sounding until pressed again (mouse, PC keyboard or MIDI).");
+        b ("«Pánico» (botón de la franja superior o Teclado ▸ Pánico): apaga todas las notas y sonidos del instrumento (All Notes Off + All Sound Off en los 16 canales), suelta las teclas mantenidas y centra las ruedas. Úsalo si una nota se queda pegada.",
+           "“Panic” (button in the top strip or Keyboard ▸ Panic): silences every note and sound of the instrument (All Notes Off + All Sound Off on all 16 channels), releases held keys and centres the wheels. Use it if a note gets stuck.");
+        b ("A la izquierda del teclado hay rueda de pitch (vuelve sola al centro), rueda de modulación y pedal de sustain, para tocar con expresión sin controlador. Doble clic en una rueda la centra.",
+           "To the left of the keyboard there are a pitch wheel (it returns to centre by itself), a modulation wheel and a sustain pedal, to play expressively without a controller. Double-click a wheel to centre it.");
+        b ("Teclado ▸ Filtro MIDI…: transposición (±24 semitonos), rango de teclas (las notas fuera del rango se descartan) y curva de velocidad (lineal, suave, dura o fija en 100). Se guarda con el proyecto. Útil para instrumentos antiguos con un rango raro o que responden demasiado flojo o fuerte.",
+           "Keyboard ▸ MIDI filter…: transpose (±24 semitones), key range (notes outside it are discarded) and velocity curve (linear, soft, hard or fixed at 100). It is saved with the project. Handy for old instruments with an odd range or that respond too softly or too hard.");
+        b ("Vol. (franja superior): ganancia de salida del instrumento de −24 a +12 dB (doble clic = 0 dB). Se graba y se guarda con el proyecto.",
+           "Vol. (top strip): the instrument's output gain from −24 to +12 dB (double-click = 0 dB). It is recorded and saved with the project.");
         }
 
         h ("Presets", "Presets");
         b ("Si el instrumento tiene presets, aparece un selector (◀ nombre ▶) junto a la franja de estado. Funciona aunque el plugin no traiga su propio selector.",
            "If the instrument has presets, a selector (◀ name ▶) appears next to the status strip. It works even if the plugin has no selector of its own.");
+        b ("El desplegable de presets tiene buscador: escribe parte del nombre y elige (Intro elige el primero). La estrella ★ marca favoritos por plugin; «Solo favoritos» filtra la lista.",
+           "The preset drop-down has a search box: type part of the name and pick (Enter picks the first). The star ★ marks favorites per plugin; “Favorites only” filters the list.");
+        b ("Program Change por MIDI: un mensaje de cambio de programa de tu controlador o secuenciador elige el preset correspondiente (con el CC 0 de selección de banco se llega a más de 128 presets).",
+           "MIDI Program Change: a program-change message from your controller or sequencer selects the matching preset (with CC 0 bank select you can reach more than 128 presets).");
         b ("El preset elegido se guarda dentro del proyecto del DAW (y en el standalone) junto con el estado del instrumento: al reabrir vuelve el mismo sonido.",
            "The chosen preset is saved inside the DAW project (and in the standalone) together with the instrument state: reopening brings back the same sound.");
 
@@ -315,6 +329,10 @@ public:
            "The architecture is read from the file header: 64-bit plugins go to 32to64Host64.exe and 32-bit ones to 32to64Host32.exe.");
         b ("Si el proceso externo falla, la salida queda en silencio y aparece un aviso. Archivo ▸ Reiniciar proceso lo recupera con el último estado.",
            "If the external process fails, the output goes silent and a warning appears. File ▸ Restart process recovers it with the last state.");
+        b ("Reinicio automático: si el proceso externo se cae, se reinicia solo con el último estado (como mucho 3 veces por minuto; el aviso indica la causa si Windows la da). Se desactiva en Archivo ▸ Reiniciar automáticamente…",
+           "Automatic restart: if the external process crashes it restarts by itself with the last state (at most 3 times per minute; the message shows the cause when Windows provides it). Switch it off in File ▸ Restart automatically…");
+        b ("Plugin no encontrado: si abres un proyecto y el plugin ya no está donde se guardó (otro PC, carpeta movida), aparece el botón «Localizar…» en la franja superior. Primero se busca por nombre en tu lista escaneada; si no, eliges el archivo. El estado guardado se conserva.",
+           "Plugin not found: if you open a project and the plugin is no longer where it was saved (another PC, moved folder), a “Locate…” button appears in the top strip. It first looks for the name in your scanned list; otherwise you pick the file. The saved state is kept.");
         b ("El plugin y su estado se guardan en el proyecto del DAW, y la latencia se informa al DAW.",
            "The plugin and its state are saved in the DAW project, and latency is reported to the DAW.");
         b ("Portable: los procesos externos van dentro del propio archivo y se extraen solos si no se encuentran.",

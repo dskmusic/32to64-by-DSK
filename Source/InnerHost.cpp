@@ -318,12 +318,22 @@ void InnerHost::handleDeath (int code)
     ++loadGeneration;
     listeners.call ([] (Listener& l) { l.innerAboutToUnload(); });
     state = Dead;
+    DWORD exitCode = 0; bool haveExit = false;
+    { HANDLE ph = nullptr; { const juce::SpinLock::ScopedLockType sl (chanLock); ph = hProc; } if (ph != nullptr) haveExit = GetExitCodeProcess (ph, &exitCode) && exitCode != STILL_ACTIVE; }
     killHost();
     numParams = 0;
     { const juce::ScopedLock il (infoLock); name = {}; for (auto& n : paramNames) n = {}; } // path se conserva
     const auto msg = code == 1 ? s2t::tr ("El proceso externo del plugin se cerró inesperadamente.")
                                : s2t::tr ("El proceso externo del plugin no responde y se ha detenido.");
-    listeners.call ([&] (Listener& l) { l.innerDied (msg); });
+    juce::String cause; // causa probable según el código de salida de Windows
+    if (haveExit && code == 1)
+    {
+        if (exitCode == 0xC0000005u)      cause = s2t::tr (" Causa: acceso a memoria inválido dentro del plugin.");
+        else if (exitCode == 0xC00000FDu) cause = s2t::tr (" Causa: desbordamiento de pila dentro del plugin.");
+        else if (exitCode == 0xC0000409u) cause = s2t::tr (" Causa: el plugin abortó por un fallo interno.");
+        else if (exitCode != 0)           cause = s2t::tr (" Código de salida: ") + "0x" + juce::String::toHexString ((int) exitCode).toUpperCase() + ".";
+    }
+    listeners.call ([&] (Listener& l) { l.innerDied (msg + cause); });
 }
 
 // ---------------------------------------------------------------- editor

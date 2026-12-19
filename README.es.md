@@ -16,7 +16,7 @@ Un segundo plugin VST3, **32to64 FX by DSK**, hace lo mismo con los **efectos**:
 
 ![32to64 FX](docs/screenshots/fx.png)
 
-- Entrada y salida estéreo (o mono), latencia informada al DAW, colas sin cortar (reverbs), **bypass** y **medidores IN/OUT**.
+- Entrada y salida estéreo (o mono), latencia informada al DAW, colas sin cortar (reverbs), **bypass** (mantiene la latencia, así el A/B es exacto), **medidores IN/OUT**, mando de **Mix** (seco/húmedo) y **ganancia de salida**.
 - Si el efecto no carga o se cae, la pista sigue sonando sin procesar: nunca se queda muda.
 - Lista de efectos propia (escaneo, favoritos, filtros, presets, mapeo de CC MIDI, grabación de la salida procesada). Sin sidechain y sin standalone en esta versión.
 
@@ -37,6 +37,9 @@ Un segundo plugin VST3, **32to64 FX by DSK**, hace lo mismo con los **efectos**:
 - **Asignación de CC MIDI**: modo aprender y lista de los parámetros del instrumento.
 - **Aviso de actualizaciones**: consulta GitHub como mucho una vez al día (petición anónima; se desactiva en Ayuda).
 - El standalone recuerda si se cerró maximizado y adapta su ventana a cada instrumento.
+- **Buscador y favoritos de presets** en el selector, y **Program Change** por MIDI (con selección de banco para más de 128 presets).
+- **Ruedas de pitch y modulación** y **pedal de sustain** en pantalla, botón de **Pánico** real, **filtro MIDI** (transposición, rango de teclas, curva de velocidad) y control de **ganancia de salida**.
+- **Reinicio automático** del proceso externo tras una caída (como mucho 3 por minuto, con la causa si Windows la da) y botón **Localizar…** si el plugin de un proyecto cambió de sitio.
 - Si el proceso externo se cuelga: silencio y aviso, nunca se cae el DAW.
 
 Manual integrado (menú Ayuda):

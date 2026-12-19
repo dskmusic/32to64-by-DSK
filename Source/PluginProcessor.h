@@ -2,6 +2,7 @@
 #include "InnerHost.h"
 #include "Recorder.h"
 #include "Config.h"
+#include "NoteMapper.h"
 #include <limits>
 
 class S2TProcessor : public juce::AudioProcessor,
@@ -66,6 +67,17 @@ public:
     // Efecto: puentear (pasa la señal seca) y picos de entrada/salida para los medidores (el editor los lee y los baja)
     std::atomic<bool> bypass { false };
     std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f };
+    // ---- v1.3: ganancia de salida, mezcla (FX), filtro MIDI (transposición / rango / velocidad), ruedas en pantalla, pánico ----
+    // Todo son atomics: la interfaz escribe y el hilo de audio lee. Valores neutros por defecto (los proyectos antiguos suenan igual).
+    std::atomic<float> outGain { 1.0f }, mix { 1.0f };
+    std::atomic<int> transpose { 0 }, lowKey { 0 }, highKey { 127 }, velCurve { 0 };
+    std::atomic<int> uiPitch { 8192 }, uiMod { 0 };
+    std::atomic<bool> uiSustain { false };
+    void panic() noexcept { panicReq = true; releaseAll = true; }
+    // Plugin guardado en el proyecto que ya no está en su sitio (carpeta movida, otro PC): la interfaz ofrece «Localizar…»
+    bool isPluginMissing() const { return wantedPath.isNotEmpty() && ! juce::File (wantedPath).exists() && ! host.isLoaded() && ! host.isLoading(); }
+    juce::String getMissingPath() const { return wantedPath; }
+    void relocate (const juce::File& f);   // conserva el estado guardado y lo aplica al plugin nuevo
     static constexpr int kDelayLen = 1 << 17;          // retardo del bypass: se escribe SIEMPRE, así conmutar no deja huecos y la latencia sigue igual
     juce::AudioBuffer<float> bypassDelay;
     int bypassPos = 0;
@@ -73,6 +85,17 @@ public:
 
 private:
     void applyHold (juce::MidiBuffer& midi);
+    void applyNoteMap (juce::MidiBuffer& midi);
+    void injectControllers (juce::MidiBuffer& midi);
+    void applyOutputGain (juce::AudioBuffer<float>& buffer);
+    s2t::NoteMapper mapper;
+    int lastPitch = 8192, lastMod = 0; bool lastSus = false;
+    float lastGain = 1.0f, lastMix = 1.0f;
+    juce::AudioBuffer<float> mixDry;     // señal seca retrasada (FX), reservada en prepareToPlay
+    std::atomic<bool> panicReq { false };
+    std::atomic<int> pendingProg { -1 }; // Program Change recibido por MIDI (se aplica en el hilo de mensajes)
+    int bankMsb = 0;
+    std::vector<juce::uint32> restartStamps; // reinicios automáticos recientes (máx. 3 por minuto)
     std::atomic<bool> holdKeys { false }, releaseAll { false };
     std::array<std::atomic<uint32_t>, 4> heldBits {};
     bool held[16][128] {};

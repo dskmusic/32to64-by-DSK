@@ -11,7 +11,7 @@ constexpr bool kFx = true;   // plugin "32to64 FX by DSK": aloja efectos (audio 
 constexpr bool kFx = false;
 #endif
 constexpr const char* kAppName = kFx ? "32to64 FX by DSK" : "32to64 by DSK";
-constexpr const char* kVersion = "1.2.0";
+constexpr const char* kVersion = "1.3.0";
 constexpr const char* kCompany = "DSK Music";
 
 // JUCE no refleja en isFullScreen() una ventana maximizada con el botón del sistema: se pregunta a Windows (PluginEditor.cpp).
@@ -51,6 +51,13 @@ public:
     juce::uint32 keepMaxUntilMs = 0; // (no se guarda) hasta ese instante no se des-maximiza la ventana al cargar el instrumento recordado
     bool hideDuplicates = false;  // oculta el duplicado de menor prioridad (se prefiere 64 bits y VST3)
     bool isFavorite (const juce::String& path) const { return favorites.contains (path); }
+    bool autoRestart = true;      // reiniciar solo el proceso externo si se cae (máximo 3 veces por minuto)
+    juce::StringArray presetFavorites; // "ruta del plugin|nombre del preset": favoritos del selector de presets
+    static juce::String presetKey (const juce::String& pluginPath, const juce::String& presetName) { return pluginPath + "|" + presetName.trim(); }
+    bool isPresetFavorite (const juce::String& key) const { return presetFavorites.contains (key); }
+    void setPresetFavorite (const juce::String& key, bool on);
+    // Ruta de un plugin ya escaneado con ese nombre de archivo (para reubicar uno movido); vacío si no hay.
+    juce::String findByFileName (const juce::String& fileName) const;
     void setFavorite (const juce::String& path, bool on);
     juce::String lang = "auto";   // "auto" (idioma del sistema), "es" o "en"
     bool english() const { return lang == "en" || (lang != "es" && ! juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("es")); }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ThirtyTwoToSixtyFour VERSION 1.2.0 LANGUAGES C CXX)
+project(ThirtyTwoToSixtyFour VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -79,7 +79,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         Source/Recorder.cpp
         Source/Lang.cpp
         Source/Mp3Encoder.cpp
-        Source/RecordingsDialog.cpp Source/MidiMapDialog.cpp Source/UpdateCheck.cpp
+        Source/RecordingsDialog.cpp Source/MidiMapDialog.cpp Source/MidiFilterDialog.cpp Source/UpdateCheck.cpp
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp)
     target_compile_definitions(S2T PUBLIC ${S2T_COMMON_DEFS} JUCE_STRICT_REFCOUNTEDPOINTER=1)
@@ -111,7 +111,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png")
     target_sources(S2T_FX PRIVATE
         Source/InnerHost.cpp Source/Config.cpp Source/Dialogs.cpp Source/Recorder.cpp Source/Lang.cpp Source/Mp3Encoder.cpp
-        Source/RecordingsDialog.cpp Source/MidiMapDialog.cpp Source/UpdateCheck.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+        Source/RecordingsDialog.cpp Source/MidiMapDialog.cpp Source/MidiFilterDialog.cpp Source/UpdateCheck.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
     target_compile_definitions(S2T_FX PUBLIC ${S2T_COMMON_DEFS} S2T_FX=1 JUCE_STRICT_REFCOUNTEDPOINTER=1)
     target_include_directories(S2T_FX PRIVATE Source)
     if(S2T_EMBED_HOSTS)

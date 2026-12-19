@@ -16,7 +16,7 @@ A second VST3 plugin, **32to64 FX by DSK**, does the same for **effects**: inser
 
 ![32to64 FX](docs/screenshots/fx.png)
 
-- Stereo (or mono) in/out, latency reported to the DAW, tails never cut (reverbs), **bypass** and **IN/OUT meters**.
+- Stereo (or mono) in/out, latency reported to the DAW, tails never cut (reverbs), **bypass** (keeps the latency, so A/B is exact), **IN/OUT meters**, a **Mix** (dry/wet) control and an **Output** gain.
 - If the effect fails to load or crashes, the track keeps playing unprocessed - it never goes mute.
 - Own effects list (scan, favorites, filters, presets, MIDI CC mapping, recording of the processed output). No sidechain and no standalone in this version.
 
@@ -37,6 +37,9 @@ A second VST3 plugin, **32to64 FX by DSK**, does the same for **effects**: inser
 - **MIDI CC mapping**: learn mode plus a list of the instrument's parameters.
 - **Update notice**: checks GitHub for a new version at most once a day (anonymous request; can be switched off in Help).
 - Standalone remembers if it was closed maximised and fits its window to each instrument.
+- **Preset search and favorites** in the preset selector, plus MIDI **Program Change** (with bank select for more than 128 presets).
+- On-screen **pitch and modulation wheels** and **sustain pedal**, a real **Panic** button, a **MIDI filter** (transpose, key range, velocity curve) and an **output gain** control.
+- **Automatic restart** of the external process after a crash (at most 3 per minute, with the cause when Windows reports it) and a **Locate…** button when a project's plugin has moved.
 - If the external process hangs: silence and a warning, never a DAW crash.
 
 Built-in manual (Help menu):

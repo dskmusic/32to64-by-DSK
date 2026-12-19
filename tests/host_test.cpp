@@ -6,6 +6,8 @@
 #include "Mp3Encoder.h"
 #include "Config.h"
 #include "UpdateCheck.h"
+#include "NoteMapper.h"
+#include <tlhelp32.h>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -37,6 +39,39 @@ static bool loadAndWait (InnerHost& h, const juce::File& f, juce::String& err)
     h.load (f, [&] (const juce::String& e) { err = e; done = true; });
     for (int i = 0; i < 600 && ! done; ++i) pump (50);
     return done;
+}
+
+
+// ---- utilidades v1.3: estado del plugin 32to64 como XML (se envuelve como lo hace el alojamiento VST3 de JUCE) ----
+static void applyS2TState (juce::AudioPluginInstance& inst, const juce::XmlElement& xml)
+{
+    juce::MemoryBlock saved, wrapped;
+    juce::AudioProcessor::copyXmlToBinary (xml, saved);
+    juce::XmlElement head ("VST3PluginState");
+    head.createNewChildElement ("IComponent")->addTextElement (saved.toBase64Encoding());
+    juce::AudioProcessor::copyXmlToBinary (head, wrapped);
+    inst.setStateInformation (wrapped.getData(), (int) wrapped.getSize());
+}
+static std::unique_ptr<juce::XmlElement> readS2TState (juce::AudioPluginInstance& inst)
+{
+    juce::MemoryBlock out, comp;
+    inst.getStateInformation (out);
+    if (auto h = juce::AudioProcessor::getXmlFromBinary (out.getData(), (int) out.getSize()))
+        if (auto* c = h->getChildByName ("IComponent")) comp.fromBase64Encoding (c->getAllSubText());
+    return juce::AudioProcessor::getXmlFromBinary (comp.getData(), (int) comp.getSize());
+}
+// Mata los procesos 32to64Host64.exe hijos de este proceso (solo los nuestros). Devuelve cuántos.
+static int killChildHosts()
+{
+    int n = 0;
+    const auto me = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot (TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe { sizeof (pe) };
+    for (BOOL ok = Process32FirstW (snap, &pe); ok; ok = Process32NextW (snap, &pe))
+        if (pe.th32ParentProcessID == me && std::wstring (pe.szExeFile) == L"32to64Host64.exe")
+            if (HANDLE h = OpenProcess (PROCESS_TERMINATE, FALSE, pe.th32ProcessID)) { TerminateProcess (h, 0xC0000005u); CloseHandle (h); ++n; }
+    CloseHandle (snap);
+    return n;
 }
 
 struct DeathWatcher : InnerHost::Listener
@@ -78,6 +113,44 @@ int main (int argc, char** argv)
         cfg.startScan();
         for (int i = 0; i < 400 && cfg.isScanning(); ++i) pump (50);
         CHECK (cfg.plugins.size() == before);
+    }
+
+    std::cout << "[0c] NoteMapper: transposición, rango, velocidad y note-off coherente\n";
+    {
+        s2t::NoteMapper nm; s2t::NoteMap m; m.transpose = 2;
+        int vel = 100;
+        CHECK (nm.on (0, 60, vel, m) == 62 && vel == 100);
+        m.transpose = -5;                                  // se cambia con la nota pulsada...
+        CHECK (nm.off (0, 60) == 62);                      // ...el note-off va a la nota que salió (no a 55)
+        CHECK (! nm.pending());
+        m = {}; m.lo = 48; m.hi = 72;
+        CHECK (nm.on (0, 40, vel, m) == -1 && nm.off (0, 40) == -1);   // fuera de rango: se descartan ambos
+        CHECK (nm.on (0, 60, vel, m) == 60 && nm.off (0, 60) == 60);
+        m = {}; m.transpose = 30;
+        CHECK (nm.on (0, 110, vel, m) == -1 && nm.off (0, 110) == -1); // transpone fuera de 0..127
+        m = {}; m.curve = 1; bool never0 = true;
+        for (int v = 1; v <= 127; ++v) { int q = v; nm.on (0, 61, q, m); nm.off (0, 61); if (q < 1 || q > 127) never0 = false; }
+        CHECK (never0 && s2t::NoteMapper::curveVel (1, 2) >= 1 && s2t::NoteMapper::curveVel (127, 2) == 127 && s2t::NoteMapper::curveVel (5, 3) == 100);
+        CHECK (s2t::NoteMapper::curveVel (40, 1) > 40 && s2t::NoteMapper::curveVel (40, 2) < 40);
+        m = {}; m.transpose = 1;                           // note-on con mapeo, mapeo desactivado, note-off: no queda pegada
+        CHECK (nm.on (3, 50, vel, m) == 51 && nm.pending() && nm.off (3, 50) == 51 && ! nm.pending());
+    }
+    std::cout << "[0d] Config: favoritos de presets, reinicio automático y búsqueda por nombre de archivo\n";
+    {
+        auto& cfg = s2t::Config::get();
+        CHECK (cfg.autoRestart);
+        const auto key = s2t::Config::presetKey ("C:\\x\\Synth.vst3", "  Piano 1 ");
+        CHECK (! cfg.isPresetFavorite (key));
+        cfg.setPresetFavorite (key, true);
+        CHECK (cfg.isPresetFavorite (s2t::Config::presetKey ("C:\\x\\Synth.vst3", "Piano 1")));
+        cfg.autoRestart = false; cfg.save(); cfg.presetFavorites.clear(); cfg.autoRestart = true; cfg.load();
+        CHECK (! cfg.autoRestart && cfg.isPresetFavorite (key));   // se guarda y se recupera
+        cfg.autoRestart = true; cfg.setPresetFavorite (key, false);
+        CHECK (cfg.findByFileName ("no-existe.vst3").isEmpty());
+        s2t::PluginEntry pe; pe.path = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(); pe.name = "yo";
+        cfg.plugins.add (pe);
+        CHECK (cfg.findByFileName (juce::File (pe.path).getFileName().toUpperCase()) == pe.path); // sin distinguir mayúsculas
+        cfg.plugins.removeLast();
     }
 
     std::cout << "[0b] Comparación de versiones y consulta de actualizaciones\n";
@@ -535,6 +608,131 @@ int main (int argc, char** argv)
             CHECK (sumOut > 1.0); // hay salida (el efecto no deja la pista muda)
         }
 
+    // ---- [2g] 32to64.vst3 (instrumento) con el sintetizador de prueba: ganancia, filtro MIDI, Program Change, proyectos antiguos, reinicio automático ----
+    if (const auto synth = juce::SystemStats::getEnvironmentVariable ("S2T_VST2_X64", {}); synth.isNotEmpty())
+    {
+        std::cout << "[2g] Instrumento a través de 32to64.vst3: ganancia, filtro MIDI, Program Change, reinicio automático\n";
+        if (juce::SystemStats::getEnvironmentVariable ("S2T_NO_HOST_DIR_FOR_VST3", {}).isNotEmpty())
+            SetEnvironmentVariableW (L"S2T_HOST_DIR", nullptr);
+        juce::AudioPluginFormatManager fm;
+        fm.addFormat (std::make_unique<juce::VST3PluginFormat>());
+        juce::OwnedArray<juce::PluginDescription> descs;
+        fm.getFormat (0)->findAllTypesForFile (descs, s2t.getFullPathName());
+        CHECK (descs.size() == 1);
+        std::unique_ptr<juce::AudioPluginInstance> inst; bool done = false;
+        if (! descs.isEmpty())
+        {
+            fm.createPluginInstanceAsync (*descs[0], 48000.0, 512, [&] (std::unique_ptr<juce::AudioPluginInstance> i, const juce::String&) { inst = std::move (i); done = true; });
+            for (int i = 0; i < 200 && ! done; ++i) pump (50);
+        }
+        CHECK (inst != nullptr);
+        if (inst != nullptr)
+        {
+            inst->setPlayConfigDetails (0, 2, 48000.0, 512);
+            inst->prepareToPlay (48000.0, 512);
+            auto setSt = [&] (std::function<void (juce::XmlElement&)> extra = {})
+            {
+                juce::XmlElement x ("S2T"); x.setAttribute ("path", synth); x.setAttribute ("chunk", "");
+                if (extra) extra (x);
+                applyS2TState (*inst, x);
+                for (int i = 0; i < 60; ++i) pump (50);
+            };
+            // toca una nota y devuelve el pico y los cruces por cero (≈ frecuencia) de unos 20 bloques
+            auto play = [&] (int note, int vel, float& peak, int& zc)
+            {
+                juce::AudioBuffer<float> b (2, 512); peak = 0; zc = 0; float prev = 0;
+                for (int blk = 0; blk < 24; ++blk)
+                {
+                    juce::MidiBuffer m;
+                    if (blk == 0) m.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) vel), 0);
+                    b.clear(); inst->processBlock (b, m);
+                    if (blk < 4) continue; // el host externo tarda unos bloques en arrancar la nota
+                    peak = juce::jmax (peak, b.getMagnitude (0, 512));
+                    for (int i = 0; i < 512; ++i) { const float v = b.getSample (0, i); if (prev < 0 && v >= 0) ++zc; prev = v; }
+                }
+                juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, note), 0);
+                b.clear(); inst->processBlock (b, off);
+                for (int i = 0; i < 4; ++i) { juce::MidiBuffer e; b.clear(); inst->processBlock (b, e); }
+            };
+            float p0 = 0, p = 0; int z0 = 0, z = 0;
+            setSt();
+            play (60, 100, p0, z0);
+            std::cout << "  base: pico=" << p0 << " cruces=" << z0 << "\n";
+            CHECK (p0 > 0.3f && z0 > 20);
+
+            setSt ([] (juce::XmlElement& x) { x.setAttribute ("transpose", 12); });
+            play (60, 100, p, z);
+            std::cout << "  transpose +12: pico=" << p << " cruces=" << z << "\n";
+            CHECK (p > 0.3f && std::abs ((double) z / (double) z0 - 2.0) < 0.15);
+
+            setSt ([] (juce::XmlElement& x) { x.setAttribute ("lokey", 70); });
+            play (60, 100, p, z);
+            CHECK (p < 1.0e-6f);                                   // fuera de rango: no suena
+            play (72, 100, p, z);
+            CHECK (p > 0.3f);
+
+            setSt ([] (juce::XmlElement& x) { x.setAttribute ("vcurve", 3); });
+            float pFix = 0; play (60, 30, pFix, z);
+            setSt(); float pLow = 0; play (60, 30, pLow, z);
+            std::cout << "  velocidad 30: fija=" << pFix << " lineal=" << pLow << "\n";
+            CHECK (pFix > 0.3f && pLow < 0.15f && std::abs (pFix / p0 - 1.0f) < 0.05f);
+
+            setSt ([] (juce::XmlElement& x) { x.setAttribute ("gain", 0.5); });
+            play (60, 100, p, z);
+            std::cout << "  ganancia 0.5: pico=" << p << " (base " << p0 << ")\n";
+            CHECK (std::abs (p / p0 - 0.5f) < 0.03f);
+            setSt ([] (juce::XmlElement& x) { x.setAttribute ("transpose", 7); x.setAttribute ("gain", 0.25); x.setAttribute ("lokey", 80); });
+            setSt(); // proyecto "antiguo" sin los atributos nuevos: vuelve todo a neutro
+            play (60, 100, p, z);
+            CHECK (std::abs (p / p0 - 1.0f) < 0.02f && std::abs (z - z0) <= 2);
+            if (auto st = readS2TState (*inst)) CHECK (st->getDoubleAttribute ("gain", 0) == 1.0 && st->getIntAttribute ("transpose", 9) == 0 && st->getIntAttribute ("hikey", 0) == 127);
+
+            // Program Change por MIDI: el sintetizador de prueba tiene 3 presets; el índice va en la cabecera del estado del plugin
+            auto progOf = [&]() -> int
+            {
+                auto st = readS2TState (*inst);
+                juce::MemoryBlock mb; if (st != nullptr) mb.fromBase64Encoding (st->getStringAttribute ("chunk"));
+                if (mb.getSize() < 8) return -1;
+                int v = 0; std::memcpy (&v, static_cast<const char*> (mb.getData()) + 4, 4); return v;
+            };
+            setSt();
+            CHECK (progOf() == 0);
+            { juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::controllerEvent (1, 0, 0), 0); m.addEvent (juce::MidiMessage::programChange (1, 2), 8); b.clear(); inst->processBlock (b, m); }
+            for (int i = 0; i < 30; ++i) pump (50);
+            std::cout << "  Program Change 2 -> preset " << progOf() << "\n";
+            CHECK (progOf() == 2);
+
+            // Reinicio automático: se mata el proceso externo; vuelve solo (hasta 3 veces por minuto)
+            setSt();
+            auto alive = [&] (int seconds) -> bool
+            {
+                for (int t = 0; t < seconds * 10; ++t)
+                {
+                    pump (100);
+                    float pk = 0; int zz = 0; play (60, 100, pk, zz);
+                    if (pk > 0.002f) return true; // (tras el Program Change suena el preset suave)
+                }
+                return false;
+            };
+            CHECK (alive (5));
+            int restarts = 0;
+            for (int k = 0; k < 3; ++k)
+            {
+                const int killed = killChildHosts();
+                std::cout << "  caída " << (k + 1) << ": procesos terminados=" << killed << "\n";
+                if (killed > 0 && alive (10)) ++restarts;
+            }
+            CHECK (restarts == 3);
+            CHECK (killChildHosts() >= 1);
+            const bool revived = alive (5);
+            std::cout << "  cuarta caída: ¿se reinicia sola? " << revived << " (debe ser no)\n";
+            CHECK (! revived);                                    // límite de 3 por minuto
+            auto st = readS2TState (*inst);
+            CHECK (st != nullptr && st->getStringAttribute ("path") == synth);   // el proyecto conserva el plugin para el reinicio manual
+            inst->releaseResources();
+        }
+    }
+
     // ---- [2f] 32to64 FX.vst3 (S2T_FX_VST3) con el efecto de prueba (S2T_FX_X64 o S2T_FX_X86): categoría, nombre, entrada -> salida, latencia, cola ----
     if (const auto fxVst3 = juce::SystemStats::getEnvironmentVariable ("S2T_FX_VST3", {}); fxVst3.isNotEmpty())
         for (const char* var : { "S2T_FX_X64", "S2T_FX_X86" })
@@ -579,6 +777,34 @@ int main (int argc, char** argv)
             }
             std::cout << "  error=" << e << " pico=" << pk << "\n";
             CHECK (pk > 0.3f && e < 1e-5);
+            // Mezcla, bypass y ganancia (estado del proyecto). El efecto de prueba NO retrasa, pero informa latencia 64: la señal seca sale
+            // retrasada 64 muestras (como lo haría el DAW al compensar). Esperado: mix 0.5 -> 0.5·(0.5x[n]) + 0.5·x[n-64]; bypass -> x[n-64].
+            auto x = [] (long t) { return 0.8f * std::sin (0.05f * (float) t); };
+            auto runFx = [&] (std::function<void (juce::XmlElement&)> extra, std::function<float (long, int)> expect, const char* nombre)
+            {
+                juce::XmlElement st ("S2T"); st.setAttribute ("path", fxDll); st.setAttribute ("chunk", "");
+                if (extra) extra (st);
+                applyS2TState (*inst, st);
+                for (int i = 0; i < 80; ++i) pump (50);
+                double err = 0; long t = 0;
+                for (int blk = 0; blk < 30; ++blk)
+                {
+                    juce::AudioBuffer<float> b (2, 512);
+                    for (int i = 0; i < 512; ++i) { b.setSample (0, i, x (t + i)); b.setSample (1, i, x (t + i)); }
+                    juce::MidiBuffer m; inst->processBlock (b, m);
+                    if (blk >= 4) for (int i = 0; i < 512; ++i) for (int c = 0; c < 2; ++c) err = juce::jmax (err, (double) std::abs (b.getSample (c, i) - expect (t + i, c)));
+                    t += 512;
+                }
+                std::cout << "  " << nombre << ": error máx=" << err << "\n";
+                CHECK (err < 1.0e-4);
+            };
+            runFx ({}, [&] (long t, int c) { return (c == 0 ? 0.5f : -0.5f) * x (t); }, "sin cambios (mix 100 %)");
+            runFx ([] (juce::XmlElement& e) { e.setAttribute ("mix", 0.5); }, [&] (long t, int c) { return 0.5f * (c == 0 ? 0.5f : -0.5f) * x (t) + 0.5f * x (t - 64); }, "mix 50 %");
+            runFx ([] (juce::XmlElement& e) { e.setAttribute ("mix", 0.0); }, [&] (long t, int) { return x (t - 64); }, "mix 0 % (solo seco alineado)");
+            runFx ([] (juce::XmlElement& e) { e.setAttribute ("bypass", true); }, [&] (long t, int) { return x (t - 64); }, "bypass (seco alineado con la latencia)");
+            runFx ([] (juce::XmlElement& e) { e.setAttribute ("gain", 0.5); }, [&] (long t, int c) { return 0.5f * (c == 0 ? 0.5f : -0.5f) * x (t); }, "ganancia de salida -6 dB");
+            runFx ({}, [&] (long t, int c) { return (c == 0 ? 0.5f : -0.5f) * x (t); }, "proyecto antiguo: vuelve a neutro");
+            if (auto st = readS2TState (*inst)) CHECK (st->getDoubleAttribute ("mix", 0) == 1.0 && ! st->getBoolAttribute ("bypass", true));
             inst->setStateInformation (nullptr, 0); // no debe tumbar nada
             inst->releaseResources();
         }

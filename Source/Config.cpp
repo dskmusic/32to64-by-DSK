@@ -232,6 +232,9 @@ void Config::load()
         lastUpdateCheck = xml->getStringAttribute ("lastcheck", "0").getLargeIntValue();
         listFilter = juce::jlimit (0, 5, xml->getIntAttribute ("filter", 0));
         hideDuplicates = xml->getBoolAttribute ("hidedups", false);
+        autoRestart = xml->getBoolAttribute ("autorestart", true);
+        presetFavorites.clear();
+        if (auto* pf = xml->getChildByName ("PresetFavs")) for (auto* e : pf->getChildIterator()) presetFavorites.add (e->getStringAttribute ("key"));
         favorites.clear();
         if (auto* fv = xml->getChildByName ("Favorites")) for (auto* e : fv->getChildIterator()) favorites.add (e->getStringAttribute ("path"));
         folders.clear(); excluded.clear();
@@ -275,6 +278,9 @@ void Config::save() const
     s.setAttribute ("lastcheck", juce::String (lastUpdateCheck));
     s.setAttribute ("filter", listFilter);
     s.setAttribute ("hidedups", hideDuplicates);
+    s.setAttribute ("autorestart", autoRestart);
+    auto* pf = s.createNewChildElement ("PresetFavs");
+    for (auto& k : presetFavorites) pf->createNewChildElement ("F")->setAttribute ("key", k);
     auto* fv = s.createNewChildElement ("Favorites");
     for (auto& d : favorites) fv->createNewChildElement ("F")->setAttribute ("path", d);
     auto* f = s.createNewChildElement ("Folders");
@@ -328,6 +334,19 @@ void Config::setFavorite (const juce::String& path, bool on)
     if (on) favorites.addIfNotAlreadyThere (path); else favorites.removeString (path);
     save();
     sendChangeMessage();
+}
+
+void Config::setPresetFavorite (const juce::String& key, bool on)
+{
+    if (on) presetFavorites.addIfNotAlreadyThere (key); else presetFavorites.removeString (key);
+    save();
+}
+
+juce::String Config::findByFileName (const juce::String& fileName) const
+{
+    for (auto& p : plugins)
+        if (juce::File (p.path).getFileName().equalsIgnoreCase (fileName) && juce::File (p.path).exists()) return p.path;
+    return {};
 }
 
 bool Config::isNewerVersion (const juce::String& a, const juce::String& b)

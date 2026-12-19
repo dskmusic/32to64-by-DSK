@@ -7,6 +7,7 @@ class TransportBar;
 class S2TKeyboard;
 class DetachedWindow;
 class PcKeyHook;
+class WheelsPanel;
 
 class S2TEditor : public juce::AudioProcessorEditor,
                   public juce::FileDragAndDropTarget,
@@ -88,7 +89,15 @@ private:
     bool wasFull = false;
     juce::StringArray progNames;
     int progCur = 0, progCount = 0;
-    juce::TextButton releaseBtn;
+    juce::TextButton releaseBtn;                 // en el instrumento: «Pánico»
+    juce::Slider gainSlider, mixSlider;          // ganancia de salida (instrumento y FX) y mezcla seco/húmedo (FX)
+    juce::Rectangle<int> gainLabel, mixLabel;
+    juce::TextButton locateBtn;                  // «Localizar…» cuando el plugin guardado en el proyecto ya no está en su sitio
+    std::unique_ptr<WheelsPanel> wheels;
+    juce::Component::SafePointer<juce::DialogWindow> filterDialog;
+    bool missingShown = false;
+    void locatePlugin();
+    void updateLocateUi();
     juce::HWNDComponent view;
     std::unique_ptr<DetachedWindow> detached;
     std::unique_ptr<PcKeyHook> pcKeys;
