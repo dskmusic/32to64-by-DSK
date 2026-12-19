@@ -21,13 +21,13 @@ public:
     S2TStandaloneApp()
     {
         PropertiesFile::Options options;
-        options.applicationName = CharPointer_UTF8 (JucePlugin_Name);
+        options.applicationName = "32to64"; // nombre interno fijo: carpeta de ajustes
         options.filenameSuffix = ".settings";
         options.folderName = "";
         appProperties.setStorageParameters (options);
     }
 
-    const String getApplicationName() override              { return CharPointer_UTF8 (JucePlugin_Name); }
+    const String getApplicationName() override              { return "32to64"; }
     const String getApplicationVersion() override           { return JucePlugin_VersionString; }
     bool moreThanOneInstanceAllowed() override              { return true; }
     void anotherInstanceStarted (const String&) override    {}

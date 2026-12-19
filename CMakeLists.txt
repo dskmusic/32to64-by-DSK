@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ThirtyTwoToSixtyFour VERSION 1.1.3 LANGUAGES C CXX)
+project(ThirtyTwoToSixtyFour VERSION 1.1.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,6 +58,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
 
     juce_add_plugin(S2T
         PRODUCT_NAME "32to64"
+        PLUGIN_NAME "32to64 by DSK"   # nombre que muestra el DAW; el UID (Dsk0+S2T6, CAN_REPLACE_VST2=0) no depende del nombre; el archivo sigue siendo 32to64.vst3
         COMPANY_NAME "DSK"
         PLUGIN_MANUFACTURER_CODE Dsk0
         PLUGIN_CODE S2T6
