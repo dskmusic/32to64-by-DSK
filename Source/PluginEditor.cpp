@@ -5,6 +5,7 @@
 #include "MidiMapDialog.h"
 #include "UpdateCheck.h"
 #include <map>
+#include <BinaryData.h>
 
 using s2t::Config;
 static juce::String U (const char* s) { return s2t::tr (s); }
@@ -26,6 +27,31 @@ bool isHwndMaximised (void* h)
 static bool isMaximised (const juce::Component* c) { auto* p = c != nullptr ? c->getPeer() : nullptr; return p != nullptr && s2t::isHwndMaximised (p->getNativeHandle()); }
 
 // ================================================================ Lista lateral
+
+// Banner de marca: abre la web al pulsarlo.
+class BrandBanner : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    BrandBanner()
+    {
+        img = juce::ImageFileFormat::loadFrom (BinaryData::banner_jpg, BinaryData::banner_jpgSize);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setTooltip ("www.dskmusic.com");
+    }
+    void paint (juce::Graphics& g) override
+    {
+        if (img.isNull()) return;
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (img, getLocalBounds().toFloat(), juce::RectanglePlacement::centred);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.mouseWasClicked()) juce::URL ("https://www.dskmusic.com").launchInDefaultBrowser();
+    }
+    int heightFor (int width) const { return img.isNull() ? 0 : juce::roundToInt (width * (float) img.getHeight() / (float) img.getWidth()); }
+private:
+    juce::Image img;
+};
 
 class PluginListPanel : public juce::Component, private juce::ListBoxModel, private juce::ChangeListener
 {
@@ -55,6 +81,7 @@ public:
         list.setMultipleSelectionEnabled (false);
 
         addAndMakeVisible (count);
+        addAndMakeVisible (banner);
         count.setFont (juce::FontOptions (12.0f));
 
         addAndMakeVisible (scanBtn);
@@ -84,6 +111,8 @@ public:
         removeBtn.setBounds (bottom.removeFromRight (70));
         bottom.removeFromRight (6);
         scanBtn.setBounds (bottom);
+        r.removeFromBottom (4);
+        banner.setBounds (r.removeFromBottom (banner.heightFor (r.getWidth())));
         r.removeFromBottom (4);
         count.setBounds (r.removeFromBottom (18));
         list.setBounds (r);
@@ -258,6 +287,7 @@ private:
                            U ("Quitar"), [path] { Config::get().removePlugin (path); });
     }
 
+    BrandBanner banner;
     juce::TextEditor search;
     juce::ComboBox filterBox;
     juce::ListBox list;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ThirtyTwoToSixtyFour VERSION 1.1.4 LANGUAGES C CXX)
+project(ThirtyTwoToSixtyFour VERSION 1.1.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,7 +49,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
 
     # Los hosts (32to64Host64/32.exe) se incrustan si ya están en Resources/hosts (los copia build.ps1 tras compilarlos):
     # así el standalone / el VST3 son de UN solo archivo y se extraen solos si no se encuentran.
-    set(S2T_DATA_FILES Resources/icon.png)
+    set(S2T_DATA_FILES Resources/icon.png Resources/banner.jpg)
     if(EXISTS ${CMAKE_SOURCE_DIR}/Resources/hosts/32to64Host64.exe AND EXISTS ${CMAKE_SOURCE_DIR}/Resources/hosts/32to64Host32.exe)
         list(APPEND S2T_DATA_FILES Resources/hosts/32to64Host64.exe Resources/hosts/32to64Host32.exe)
         set(S2T_EMBED_HOSTS ON)
