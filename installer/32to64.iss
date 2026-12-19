@@ -1,6 +1,6 @@
 ; Instalador de 32to64 by DSK. Compilar con ISCC.exe (ver build.ps1). Los binarios salen de ..\dist
 #define AppName "32to64 by DSK"
-#define AppVer  "1.1.1"
+#define AppVer  "1.1.2"
 
 [Setup]
 AppId={{6E1F2A3C-5B7D-4C8E-9A10-32A064D5C001}

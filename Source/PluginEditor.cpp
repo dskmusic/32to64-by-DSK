@@ -570,6 +570,10 @@ S2TEditor::S2TEditor (S2TProcessor& p)
     sidebar->onOpen = [this] (const juce::File& f) { openFile (f); };
     addAndMakeVisible (*sidebar);
     addAndMakeVisible (status);
+    addChildComponent (loadBar);
+    addChildComponent (loadLabel);
+    loadLabel.setJustificationType (juce::Justification::centred);
+    loadLabel.setFont (juce::FontOptions (18.0f));
     status.setText (proc.getStatus(), juce::dontSendNotification);
 
     addAndMakeVisible (holdBtn);
@@ -725,6 +729,9 @@ void S2TEditor::resized()
     }
     status.setBounds (strip);
 
+    centerArea = r;
+    updateLoading();
+
     if (hasView && detached == nullptr)
     {
         // Si el plugin no se adapta al tamaño: centrado en horizontal y pegado arriba (nunca pisa el teclado).
@@ -732,6 +739,23 @@ void S2TEditor::resized()
         else               view.setBounds (r.getX() + juce::jmax (0, (r.getWidth() - innerW) / 2), r.getY(),
                                            juce::jmin (innerW, r.getWidth()), juce::jmin (innerH, r.getHeight())); // nunca pisa el teclado
     }
+}
+
+// Indicador de carga (instrumentos pesados): barra de progreso en la zona central mientras el proceso externo carga el plugin
+void S2TEditor::updateLoading()
+{
+    const bool on = proc.host.isLoading();
+    if (on)
+    {
+        loadLabel.setText (U ("Cargando instrumento…") + "\n" + proc.host.getLoadingName(), juce::dontSendNotification);
+        auto c = centerArea.getCentre();
+        loadLabel.setBounds (juce::Rectangle<int> (460, 70).withCentre ({ c.x, c.y - 24 }));
+        loadBar.setBounds (juce::Rectangle<int> (320, 14).withCentre ({ c.x, c.y + 28 }));
+    }
+    if (on == loadingShown) return;
+    loadingShown = on;
+    loadBar.setVisible (on);
+    loadLabel.setVisible (on);
 }
 
 // ---------------------------------------------------------------- vista del plugin
@@ -1088,6 +1112,7 @@ void S2TEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 void S2TEditor::timerCallback()
 {
     transport->refresh();
+    updateLoading();
     if (keyboard->isVisible()) keyboard->repaint(); // notas mantenidas
 
     if (++tick % 7 != 0) return; // ~400 ms

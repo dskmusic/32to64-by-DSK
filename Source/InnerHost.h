@@ -53,6 +53,8 @@ public:
     bool isDead() const noexcept   { return state.load() == Dead; }
     juce::String getName() const   { const juce::ScopedLock sl (infoLock); return name; }
     juce::String getPath() const   { const juce::ScopedLock sl (infoLock); return path; }
+    bool isLoading() const noexcept { return state.load() == Loading; }
+    juce::String getLoadingName() const { const juce::ScopedLock sl (infoLock); return loadingName; }
     int getLatency() const noexcept   { return latency.load(); }
     int getNumParams() const noexcept { return numParams.load(); }
     juce::String getParamName (int slot) const;
@@ -117,6 +119,7 @@ private:
     int lastLatency = 0;
 
     mutable juce::CriticalSection infoLock;
+    juce::String loadingName; // plugin que se está cargando (para el indicador de progreso)
     juce::String name, path;
     std::array<juce::String, kMaxParams> paramNames;
     std::array<std::atomic<float>, kMaxParams> values {};

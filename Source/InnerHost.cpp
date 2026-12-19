@@ -218,7 +218,7 @@ void InnerHost::load (const juce::File& fileIn, std::function<void (const juce::
     if (state.load() != Idle) listeners.call ([] (Listener& l) { l.innerAboutToUnload(); }); // el editor suelta la ventana ajena
     state = Loading;
     numParams = 0;
-    { const juce::ScopedLock il (infoLock); name = {}; path = {}; }
+    { const juce::ScopedLock il (infoLock); name = {}; path = {}; loadingName = file.getFileNameWithoutExtension(); }
 
     const bool is64 = (arch == s2t::Arch::X64);
     const double sr = sampleRate;

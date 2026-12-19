@@ -32,7 +32,7 @@ public:
     void showNotice (const juce::String& text); // mensaje temporal en la franja de estado
 
 private:
-    juce::TooltipWindow tooltipWindow { this, 700 }; // sin esto no se mostrarían los tooltips
+    juce::TooltipWindow tooltipWindow { nullptr, 700 }; // sin esto no se mostrarían los tooltips; en el escritorio (no hijo) para quedar POR ENCIMA de la ventana nativa del plugin
     static constexpr int menuH = 24, transportH = 36, stripH = 28, sideW = 250, minW = 820, minH = 520;
 
     // MenuBarModel
@@ -73,6 +73,12 @@ private:
     std::unique_ptr<PluginListPanel> sidebar;
     std::unique_ptr<S2TKeyboard> keyboard;
     juce::Label status;
+    double loadProgress = -1.0; // indeterminada
+    juce::ProgressBar loadBar { loadProgress };
+    juce::Label loadLabel;
+    juce::Rectangle<int> centerArea;
+    bool loadingShown = false;
+    void updateLoading();
     juce::ToggleButton holdBtn;
     juce::TextButton presetBtn, prevPresetBtn, nextPresetBtn; // selector de presets del instrumento cargado
     juce::TextButton updateBtn;   // aparece si hay una versión nueva en GitHub
