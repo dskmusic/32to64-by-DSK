@@ -11,7 +11,7 @@ Un instrumento VST2 de 32 bits (Synth1) funcionando dentro de 32to64:
 
 ![VST2 32-bit](docs/screenshots/vst2_32bit.png)
 
-## NOVEDAD en 1.2: 32to64 FX by DSK (efectos)
+## 32to64 FX by DSK (efectos)
 Un segundo plugin VST3, **32to64 FX by DSK**, hace lo mismo con los **efectos**: lo insertas en una pista y el audio pasa por cualquier efecto VST2/VST3 de 32 o 64 bits que se ejecuta en el proceso externo. Aquí, un iZotope Vinyl de 32 bits dentro de un host de 64 bits:
 
 ![32to64 FX](docs/screenshots/fx.png)
